@@ -178,6 +178,7 @@ export function extractFormFields(
     '[contenteditable="true"]',
     '[role="textbox"]',
     '[role="combobox"]',
+    '[aria-haspopup="listbox"]',
   ].join(",");
 
   const elements = queryAllWithShadow(root, selector);
@@ -292,16 +293,21 @@ export function extractFormFields(
       continue;
     }
 
-    // Custom contenteditable / ARIA textbox / combobox
+    // Custom contenteditable / ARIA textbox / combobox / custom dropdown
     const label = resolveLabel(el);
     const hints = detectInputHints(el, label);
     const fieldId = `field_${counter++}`;
     elementRegistry.set(fieldId, el);
 
+    const role = el.getAttribute("role");
+    const hasListbox = el.getAttribute("aria-haspopup") === "listbox";
+    const resolvedType =
+      role === "combobox" || hasListbox ? "custom-select" : role || "custom";
+
     fields.push({
       id: fieldId,
       tagName,
-      inputType: el.getAttribute("role") || "custom",
+      inputType: resolvedType,
       label,
       placeholder: el.getAttribute("placeholder") || undefined,
       name: el.getAttribute("name") || undefined,

@@ -123,6 +123,18 @@ async function handleMessage(
     return response;
   }
 
+  if (message.type === "HIGHLIGHT_FIELD") {
+    const tab = await getActiveTab();
+    if (!tab.id || !tab.url || tab.url.startsWith("chrome://")) {
+      return { ok: true, data: null };
+    }
+    await ensureContentScript(tab.id);
+    return (await chrome.tabs.sendMessage(
+      tab.id,
+      message
+    )) as ExtensionResponse<unknown>;
+  }
+
   return { ok: false, error: `Unsupported message type: ${message.type}` };
 }
 

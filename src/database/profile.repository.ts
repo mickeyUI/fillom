@@ -182,6 +182,7 @@ export const profileRepository = {
         db.documentBlobs,
         db.settings,
         db.history,
+        db.learnedMappings,
       ],
       async () => {
         await Promise.all([
@@ -195,6 +196,7 @@ export const profileRepository = {
           db.documentBlobs.clear(),
           db.settings.clear(),
           db.history.clear(),
+          db.learnedMappings.clear(),
         ]);
       }
     );

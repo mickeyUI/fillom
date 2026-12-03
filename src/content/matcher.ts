@@ -345,13 +345,18 @@ export function matchFieldToProfile(
   }
 }
 
+import type { LearnedMappingRow } from "../database/db";
+import { normalizeFieldLabel } from "../database/learned-mappings.repository";
+
 /**
- * Matches all classified fields against the user's saved profile.
+ * Matches all classified fields against the user's saved profile,
+ * applying any per-domain learned mappings (except for consent fields).
  */
 export function matchAllFields(
   fields: DetectedField[],
   classifications: ClassifiedField[],
-  profile: UserProfile
+  profile: UserProfile,
+  learnedMappings?: Map<string, LearnedMappingRow>
 ): FieldMatch[] {
   const classMap = new Map(classifications.map((c) => [c.fieldId, c]));
   return fields.map((field) => {
@@ -361,6 +366,27 @@ export function matchAllFields(
       expectedFormat: "text",
       confidence: 0,
     };
-    return matchFieldToProfile(field, cls, profile);
+    const baseMatch = matchFieldToProfile(field, cls, profile);
+
+    if (
+      cls.category !== "consent" &&
+      cls.category !== "document_upload" &&
+      learnedMappings &&
+      (baseMatch.status === "missing" || baseMatch.status === "needs_review")
+    ) {
+      const learned = learnedMappings.get(normalizeFieldLabel(field.label));
+      if (learned) {
+        return {
+          fieldId: field.id,
+          value: learned.value,
+          source: `Learned (${learned.hostname})`,
+          confidence: 0.9,
+          status: "matched",
+          approved: true,
+        };
+      }
+    }
+
+    return baseMatch;
   });
 }

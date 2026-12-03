@@ -45,6 +45,18 @@ export interface SettingsRow {
 }
 
 /**
+ * Per-domain learned field mapping persisted when a user edits or confirms
+ * a custom field value on a specific hostname.
+ */
+export interface LearnedMappingRow {
+  id: string;
+  hostname: string;
+  normalizedLabel: string;
+  value: string | string[];
+  updatedAt: string;
+}
+
+/**
  * Fillom IndexedDB database managed via Dexie.js.
  */
 export class FillomDatabase extends Dexie {
@@ -58,6 +70,7 @@ export class FillomDatabase extends Dexie {
   documentBlobs!: Table<DocumentBlobRow, string>;
   settings!: Table<SettingsRow, string>;
   history!: Table<AutofillHistoryEntry, string>;
+  learnedMappings!: Table<LearnedMappingRow, string>;
 
   /**
    * Initializes the Fillom IndexedDB schema and indexes.
@@ -75,6 +88,9 @@ export class FillomDatabase extends Dexie {
       documentBlobs: "&id",
       settings: "&key",
       history: "&id, timestamp",
+    });
+    this.version(2).stores({
+      learnedMappings: "&id, hostname, [hostname+normalizedLabel]",
     });
   }
 }

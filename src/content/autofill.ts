@@ -5,7 +5,9 @@ import { fillRadioElement } from "./handlers/radio";
 import { fillSelectElement } from "./handlers/select";
 import { fillTagElement } from "./handlers/tags";
 import { fillAutocompleteElement } from "./handlers/autocomplete";
+import { fillCustomSelectElement } from "./handlers/custom-select";
 import { fillFileElement } from "./handlers/file";
+import { showManualUploadBadge } from "./highlighter";
 import { verifyFilledElement } from "./verifier";
 import type {
   DetectedField,
@@ -50,6 +52,13 @@ export async function autofillFields(
       const payload = match.documentId ? files[match.documentId] : undefined;
       const outcome = fillFileElement(element, payload);
       if (!outcome.success) {
+        if (outcome.requiresManualFallback) {
+          const fileName =
+            typeof match.value === "string" && match.value
+              ? match.value
+              : "selected file";
+          showManualUploadBadge(element, fileName);
+        }
         details.push({
           fieldId: match.fieldId,
           label,
@@ -71,6 +80,8 @@ export async function autofillFields(
       filled = fillRadioElement(element, match.value ?? "");
     } else if (field?.tagName === "select") {
       filled = fillSelectElement(element, match.value ?? "");
+    } else if (field?.inputType === "custom-select") {
+      filled = await fillCustomSelectElement(element, match.value ?? "");
     } else if (field?.isTagInput) {
       filled = fillTagElement(element, match.value ?? "");
     } else if (field?.isAutocomplete) {

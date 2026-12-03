@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Home,
   User,
@@ -17,6 +17,8 @@ import { SettingsPage } from "./SettingsPage";
 import { sendRuntimeMessage } from "../../shared/messaging/messages";
 import { profileService } from "../../profile/profile.service";
 import { settingsService } from "../../settings/settings.service";
+import { learnedMappingsRepository } from "../../database/learned-mappings.repository";
+import { reviewSessionService } from "../review-session.service";
 import { classifyFieldsHybrid } from "../../ai/field-classifier";
 import { matchAllFields } from "../../content/matcher";
 import type {
@@ -88,9 +90,30 @@ export function App(): React.ReactElement {
   const [matches, setMatches] = useState<FieldMatch[]>([]);
   const [loadedProfile, setLoadedProfile] = useState<UserProfile | null>(null);
 
+  useEffect(() => {
+    /**
+     * Hydrates any previously saved review session and user profile on popup open.
+     */
+    async function hydrateSession(): Promise<void> {
+      const [session, profile] = await Promise.all([
+        reviewSessionService.load(),
+        profileService.getProfile(),
+      ]);
+      setLoadedProfile(profile);
+      if (session && session.fields.length > 0) {
+        setPageInfo({ url: session.url, pageTitle: session.pageTitle });
+        setDetectedFields(session.fields);
+        setClassifications(session.classifications);
+        setMatches(session.matches);
+      }
+    }
+    void hydrateSession();
+  }, []);
+
   /**
    * Triggers DOM extraction on the active tab, classifies detected fields,
-   * matches them against the saved profile, and opens the Review screen.
+   * matches them against the saved profile and learned domain mappings,
+   * persists the session, and opens the Review screen.
    */
   async function handleAnalyseAndAutofill(): Promise<void> {
     setAnalysing(true);
@@ -106,15 +129,21 @@ export function App(): React.ReactElement {
         throw new Error(response.error);
       }
 
-      const [profile, settings] = await Promise.all([
+      const [profile, settings, learned] = await Promise.all([
         profileService.getProfile(),
         settingsService.getSettings(),
+        learnedMappingsRepository.getMappingsForUrl(response.data.url),
       ]);
 
       const useAI =
         settings.aiConsentGranted && settings.aiConfig.apiKey.trim().length > 0;
       const cls = await classifyFieldsHybrid(response.data.fields, { useAI });
-      const matched = matchAllFields(response.data.fields, cls, profile);
+      const matched = matchAllFields(
+        response.data.fields,
+        cls,
+        profile,
+        learned
+      );
 
       setPageInfo({
         url: response.data.url,
@@ -124,6 +153,13 @@ export function App(): React.ReactElement {
       setClassifications(cls);
       setMatches(matched);
       setLoadedProfile(profile);
+      await reviewSessionService.save({
+        url: response.data.url,
+        pageTitle: response.data.pageTitle,
+        fields: response.data.fields,
+        classifications: cls,
+        matches: matched,
+      });
       setActiveScreen("review");
     } catch (err: unknown) {
       setAnalysisError(
@@ -135,12 +171,22 @@ export function App(): React.ReactElement {
   }
 
   /**
-   * Updates a single FieldMatch entry in Review state after user edits or AI generation.
+   * Updates a single FieldMatch entry in Review state and persists the updated session.
    */
   function handleUpdateMatch(fieldId: string, patch: Partial<FieldMatch>): void {
-    setMatches((prev) =>
-      prev.map((m) => (m.fieldId === fieldId ? { ...m, ...patch } : m))
-    );
+    setMatches((prev) => {
+      const next = prev.map((m) =>
+        m.fieldId === fieldId ? { ...m, ...patch } : m
+      );
+      void reviewSessionService.save({
+        url: pageInfo.url,
+        pageTitle: pageInfo.pageTitle,
+        fields: detectedFields,
+        classifications,
+        matches: next,
+      });
+      return next;
+    });
   }
 
   return (

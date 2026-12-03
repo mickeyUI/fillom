@@ -5,6 +5,7 @@ import type {
 import type { DetectedField } from "../shared/types";
 import { extractFormFields } from "./extractor";
 import { autofillFields } from "./autofill";
+import { highlightFieldElement } from "./highlighter";
 
 let lastDetectedFields: DetectedField[] = [];
 
@@ -44,6 +45,11 @@ async function handleContentMessage(
       ok: true,
       data: result,
     };
+  }
+
+  if (message.type === "HIGHLIGHT_FIELD") {
+    highlightFieldElement(message.fieldId);
+    return { ok: true, data: null };
   }
 
   return { ok: false, error: `Unknown message type: ${message.type}` };

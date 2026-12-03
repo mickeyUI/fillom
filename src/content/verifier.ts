@@ -119,7 +119,9 @@ export function verifyFilledElement(
     };
   }
 
-  const text = element.textContent?.trim() ?? "";
+  const innerInputVal =
+    element.querySelector("input")?.value?.trim() ?? "";
+  const text = element.textContent?.trim() || innerInputVal;
   return {
     fieldId: match.fieldId,
     label,

@@ -9,6 +9,7 @@ import {
 import { generateApplicationAnswer } from "../../ai/answer-generator";
 import { documentService } from "../../documents/document.service";
 import { historyRepository } from "../../database/history.repository";
+import { learnedMappingsRepository } from "../../database/learned-mappings.repository";
 import { settingsService } from "../../settings/settings.service";
 import {
   sendRuntimeMessage,
@@ -91,8 +92,23 @@ export function ReviewPage({
   }
 
   /**
+   * Requests the active tab content script to highlight or clear a field outline.
+   */
+  function highlightField(fieldId: string | null): void {
+    if (
+      typeof chrome !== "undefined" &&
+      typeof chrome.runtime?.sendMessage === "function"
+    ) {
+      void sendRuntimeMessage({ type: "HIGHLIGHT_FIELD", fieldId }).catch(
+        () => undefined
+      );
+    }
+  }
+
+  /**
    * Serializes approved file documents, sends FILL_FIELDS to the active tab,
-   * logs the run in history, and displays the verification summary.
+   * saves any user-edited non-consent mappings per domain, logs history,
+   * and displays the verification summary.
    */
   async function handleFillApproved(): Promise<void> {
     setError(null);
@@ -122,6 +138,28 @@ export function ReviewPage({
 
       if (!response.ok) {
         throw new Error(response.error);
+      }
+
+      // Persist per-domain learned mappings for user-edited/custom non-consent fields
+      if (url) {
+        const fieldById = new Map(fields.map((f) => [f.id, f]));
+        for (const match of approved) {
+          const cls = classMap.get(match.fieldId);
+          const field = fieldById.get(match.fieldId);
+          if (
+            field &&
+            cls?.category !== "consent" &&
+            cls?.category !== "document_upload" &&
+            match.value !== null &&
+            (match.source === "Manual edit" || cls?.category === "unknown")
+          ) {
+            await learnedMappingsRepository.saveMapping(
+              url,
+              field.label,
+              match.value
+            );
+          }
+        }
       }
 
       setFillResult(response.data);
@@ -232,6 +270,8 @@ export function ReviewPage({
           return (
             <div
               key={field.id}
+              onMouseEnter={() => highlightField(field.id)}
+              onMouseLeave={() => highlightField(null)}
               className={`border rounded-lg p-2.5 space-y-2 text-xs ${
                 match.approved
                   ? "border-indigo-200 bg-white"
@@ -353,6 +393,7 @@ export function ReviewPage({
                       : val;
                     onUpdateMatch(field.id, {
                       value: nextValue,
+                      source: "Manual edit",
                       approved: val.trim().length > 0,
                     });
                   }}

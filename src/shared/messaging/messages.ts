@@ -32,6 +32,7 @@ export type ExtensionMessage =
       files?: Record<string, SerializedFilePayload>;
     }
   | { type: "FILL_RESULT"; result: FillResult }
+  | { type: "HIGHLIGHT_FIELD"; fieldId: string | null }
   | { type: "PING" };
 
 /**
