@@ -1,0 +1,366 @@
+import type {
+  ClassifiedField,
+  DetectedField,
+  DocumentCategory,
+  FieldMatch,
+  UserProfile,
+} from "../shared/types";
+
+/**
+ * Splits a full name into first and last name components for forms with separate inputs.
+ */
+function splitName(fullName: string): { first: string; last: string } {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { first: "", last: "" };
+  if (parts.length === 1) return { first: parts[0], last: "" };
+  return {
+    first: parts[0],
+    last: parts.slice(1).join(" "),
+  };
+}
+
+/**
+ * Picks the best matching document category for a file input based on its label/name.
+ */
+function inferDocumentCategory(field: DetectedField): DocumentCategory {
+  const text = `${field.label} ${field.name ?? ""}`.toLowerCase();
+  if (/photo|picture|avatar|headshot|image/.test(text)) {
+    return "profile_picture";
+  }
+  if (/transcript|grade|academic/.test(text)) {
+    return "transcript";
+  }
+  if (/certificat|license/.test(text)) {
+    return "certificate";
+  }
+  if (/recommend|reference/.test(text)) {
+    return "recommendation";
+  }
+  return "resume";
+}
+
+/**
+ * Matches a single classified webpage field against the user's saved profile.
+ * Never invents values and never auto-approves consent checkboxes.
+ */
+export function matchFieldToProfile(
+  field: DetectedField,
+  classification: ClassifiedField,
+  profile: UserProfile
+): FieldMatch {
+  const labelLower = `${field.label} ${field.name ?? ""}`.toLowerCase();
+  const baseConfidence = classification.confidence;
+
+  switch (classification.category) {
+    case "consent":
+      return {
+        fieldId: field.id,
+        value: null,
+        source: "Never auto-accepted",
+        confidence: baseConfidence,
+        status: "needs_review",
+        approved: false,
+      };
+
+    case "full_name": {
+      const full = profile.personal.fullName.trim();
+      if (!full) {
+        return {
+          fieldId: field.id,
+          value: null,
+          source: "personal.fullName",
+          confidence: baseConfidence,
+          status: "missing",
+          approved: false,
+        };
+      }
+      const { first, last } = splitName(full);
+      if (/first\s*name|given\s*name/.test(labelLower)) {
+        return {
+          fieldId: field.id,
+          value: first,
+          source: "personal.fullName (first)",
+          confidence: baseConfidence,
+          status: "matched",
+          approved: true,
+        };
+      }
+      if (/last\s*name|surname|family\s*name/.test(labelLower)) {
+        return {
+          fieldId: field.id,
+          value: last || null,
+          source: "personal.fullName (last)",
+          confidence: baseConfidence,
+          status: last ? "matched" : "missing",
+          approved: Boolean(last),
+        };
+      }
+      return {
+        fieldId: field.id,
+        value: full,
+        source: "personal.fullName",
+        confidence: baseConfidence,
+        status: "matched",
+        approved: true,
+      };
+    }
+
+    case "email": {
+      const val = profile.personal.email.trim();
+      return {
+        fieldId: field.id,
+        value: val || null,
+        source: "personal.email",
+        confidence: baseConfidence,
+        status: val ? "matched" : "missing",
+        approved: Boolean(val),
+      };
+    }
+
+    case "phone": {
+      const val = profile.personal.phone.trim();
+      return {
+        fieldId: field.id,
+        value: val || null,
+        source: "personal.phone",
+        confidence: baseConfidence,
+        status: val ? "matched" : "missing",
+        approved: Boolean(val),
+      };
+    }
+
+    case "address": {
+      const isCountry = /\bcountry\b/.test(labelLower);
+      const val = isCountry
+        ? profile.personal.country.trim()
+        : (profile.personal.address ?? profile.personal.country).trim();
+      return {
+        fieldId: field.id,
+        value: val || null,
+        source: isCountry ? "personal.country" : "personal.address",
+        confidence: baseConfidence,
+        status: val ? "matched" : "missing",
+        approved: Boolean(val),
+      };
+    }
+
+    case "date_of_birth": {
+      const val = profile.personal.dateOfBirth?.trim() ?? "";
+      return {
+        fieldId: field.id,
+        value: val || null,
+        source: "personal.dateOfBirth",
+        confidence: baseConfidence,
+        status: val ? "matched" : "missing",
+        approved: Boolean(val),
+      };
+    }
+
+    case "social_links": {
+      let val = "";
+      let source = "personal.portfolio";
+      if (/linkedin/.test(labelLower)) {
+        val = profile.personal.linkedin?.trim() ?? "";
+        source = "personal.linkedin";
+      } else if (/github/.test(labelLower)) {
+        val = profile.personal.github?.trim() ?? "";
+        source = "personal.github";
+      } else {
+        val =
+          profile.personal.portfolio?.trim() ||
+          profile.personal.linkedin?.trim() ||
+          profile.personal.github?.trim() ||
+          "";
+      }
+      return {
+        fieldId: field.id,
+        value: val || null,
+        source,
+        confidence: baseConfidence,
+        status: val ? "matched" : "missing",
+        approved: Boolean(val),
+      };
+    }
+
+    case "skills": {
+      const skillNames = profile.skills.map((s) => s.name).filter(Boolean);
+      if (skillNames.length === 0) {
+        return {
+          fieldId: field.id,
+          value: null,
+          source: "skills",
+          confidence: baseConfidence,
+          status: "missing",
+          approved: false,
+        };
+      }
+      const isListTarget =
+        field.isTagInput ||
+        field.inputType === "select-multiple" ||
+        field.inputType === "checkbox";
+      return {
+        fieldId: field.id,
+        value: isListTarget ? skillNames : skillNames.join(", "),
+        source: `skills (${skillNames.length})`,
+        confidence: baseConfidence,
+        status: "matched",
+        approved: true,
+      };
+    }
+
+    case "education": {
+      const primary = profile.education[0];
+      if (!primary) {
+        return {
+          fieldId: field.id,
+          value: null,
+          source: "education",
+          confidence: baseConfidence,
+          status: "missing",
+          approved: false,
+        };
+      }
+      let val = "";
+      if (/university|college|school|institution/.test(labelLower)) {
+        val = primary.institution;
+      } else if (/degree/.test(labelLower)) {
+        val = primary.degree;
+      } else if (/major|field/.test(labelLower)) {
+        val = primary.field;
+      } else if (/gpa/.test(labelLower)) {
+        val = primary.gpa ?? "";
+      } else {
+        val = `${primary.degree} in ${primary.field}, ${primary.institution}`.trim();
+      }
+      return {
+        fieldId: field.id,
+        value: val || null,
+        source: `education[0] (${primary.institution})`,
+        confidence: baseConfidence,
+        status: val ? "matched" : "missing",
+        approved: Boolean(val),
+      };
+    }
+
+    case "experience": {
+      const primary = profile.experience[0];
+      if (!primary) {
+        return {
+          fieldId: field.id,
+          value: null,
+          source: "experience",
+          confidence: baseConfidence,
+          status: "missing",
+          approved: false,
+        };
+      }
+      let val = "";
+      if (/company|employer|organization/.test(labelLower)) {
+        val = primary.organization;
+      } else if (/title|position|role/.test(labelLower)) {
+        val = primary.position;
+      } else {
+        val = `${primary.position} at ${primary.organization}: ${primary.description}`;
+      }
+      return {
+        fieldId: field.id,
+        value: val || null,
+        source: `experience[0] (${primary.organization})`,
+        confidence: baseConfidence,
+        status: val ? "matched" : "missing",
+        approved: Boolean(val),
+      };
+    }
+
+    case "projects": {
+      const primary = profile.projects[0];
+      if (!primary) {
+        return {
+          fieldId: field.id,
+          value: null,
+          source: "projects",
+          confidence: baseConfidence,
+          status: "missing",
+          approved: false,
+        };
+      }
+      const val = `${primary.name}: ${primary.description}`;
+      return {
+        fieldId: field.id,
+        value: val,
+        source: `projects[0] (${primary.name})`,
+        confidence: baseConfidence,
+        status: "matched",
+        approved: true,
+      };
+    }
+
+    case "certifications": {
+      const names = profile.certifications.map((c) => c.name).filter(Boolean);
+      return {
+        fieldId: field.id,
+        value: names.length > 0 ? names.join(", ") : null,
+        source: "certifications",
+        confidence: baseConfidence,
+        status: names.length > 0 ? "matched" : "missing",
+        approved: names.length > 0,
+      };
+    }
+
+    case "document_upload": {
+      const desiredCat = inferDocumentCategory(field);
+      const matchingDoc =
+        profile.documents.find((d) => d.category === desiredCat) ??
+        profile.documents.find((d) => d.category === "resume");
+      return {
+        fieldId: field.id,
+        value: matchingDoc ? matchingDoc.name : null,
+        documentId: matchingDoc?.id,
+        source: matchingDoc ? `documents (${matchingDoc.category})` : `documents (${desiredCat})`,
+        confidence: matchingDoc ? 0.92 : 0.4,
+        status: matchingDoc ? "matched" : "missing",
+        approved: Boolean(matchingDoc),
+      };
+    }
+
+    case "application_question":
+      return {
+        fieldId: field.id,
+        value: null,
+        source: "AI Answer Generator",
+        confidence: baseConfidence,
+        status: "needs_review",
+        approved: false,
+      };
+
+    default:
+      return {
+        fieldId: field.id,
+        value: null,
+        source: "Unmatched",
+        confidence: baseConfidence,
+        status: "missing",
+        approved: false,
+      };
+  }
+}
+
+/**
+ * Matches all classified fields against the user's saved profile.
+ */
+export function matchAllFields(
+  fields: DetectedField[],
+  classifications: ClassifiedField[],
+  profile: UserProfile
+): FieldMatch[] {
+  const classMap = new Map(classifications.map((c) => [c.fieldId, c]));
+  return fields.map((field) => {
+    const cls = classMap.get(field.id) ?? {
+      fieldId: field.id,
+      category: "unknown" as const,
+      expectedFormat: "text",
+      confidence: 0,
+    };
+    return matchFieldToProfile(field, cls, profile);
+  });
+}
