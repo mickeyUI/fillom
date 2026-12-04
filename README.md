@@ -13,10 +13,18 @@ Chrome Manifest V3 extension built with React, TypeScript, Vite, Tailwind CSS, a
 ## Permissions
 
 - `activeTab` & `scripting`: Inspect and fill forms on the active tab when triggered by the user.
-- `storage`: Persist extension settings (AI consent, OpenAI-compatible endpoint/model/key, answer length) and recoverable service worker workflow state in `chrome.storage.local`.
-- `host_permissions` (`https://*/*`, `http://localhost/*`): Allow user-configured OpenAI-compatible API or local proxy requests.
+- `storage`: Persist extension settings (AI consent, Groq model, answer length) and recoverable service worker workflow state in `chrome.storage.local`.
+- `optional_host_permissions` (`https://*/*`, `http://localhost/*`): Optional runtime permission if needed for network requests.
 
 ## Setup & Build
+
+1. Create a `.env` file in the project root (see `.env.example`):
+
+```env
+GROQ_API_KEY=your_groq_api_key_here
+```
+
+2. Install, verify, and build:
 
 ```bash
 npm install
@@ -25,8 +33,8 @@ npm test
 npm run build
 ```
 
-## Load in Chrome
+## Load in Chrome / Edge
 
-1. Open `chrome://extensions/` and enable **Developer mode**.
+1. Open `chrome://extensions/` (or `edge://extensions/`) and enable **Developer mode**.
 2. Click **Load unpacked** and select the `dist/` directory.
-3. Open Fillom, configure your AI provider in **Settings** (optional for deterministic autofill; required for CV extraction and AI answers), and build or import your profile.
+3. Open Fillom, enable AI consent in **Settings**, and build or import your profile.

@@ -2,6 +2,7 @@ import type {
   AnswerLength,
   ClassifiedField,
   DetectedField,
+  ExtensionSettings,
   UserProfile,
 } from "../shared/types";
 import { settingsService } from "../settings/settings.service";
@@ -20,20 +21,31 @@ export interface AIProvider {
 }
 
 /**
- * Verifies that the user has granted AI consent and configured an API key
- * before transmitting any profile or document text externally.
+ * Reads the Groq API key injected at build time from `.env` (`GROQ_API_KEY`).
  */
-export async function requireAIConfig() {
+export function getGroqApiKey(): string {
+  return (import.meta.env.GROQ_API_KEY ?? "").trim();
+}
+
+/**
+ * Verifies that the user has granted AI consent and that `GROQ_API_KEY` is present
+ * before transmitting any profile or document text to Groq.
+ */
+export async function requireAIConfig(): Promise<{
+  settings: ExtensionSettings;
+  apiKey: string;
+}> {
   const settings = await settingsService.getSettings();
   if (!settings.aiConsentGranted) {
     throw new Error(
-      "AI consent is required before sending data to an AI provider. Enable AI consent in Settings."
+      "AI consent is required before sending data to Groq. Enable AI consent in Settings."
     );
   }
-  if (!settings.aiConfig.apiKey.trim()) {
+  const apiKey = getGroqApiKey();
+  if (!apiKey) {
     throw new Error(
-      "No AI API key configured. Please enter your API key in Settings."
+      "GROQ_API_KEY is missing. Add GROQ_API_KEY to your .env file and rebuild the extension."
     );
   }
-  return settings;
+  return { settings, apiKey };
 }

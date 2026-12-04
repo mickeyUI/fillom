@@ -62,6 +62,7 @@ export interface FieldMatch {
   confidence: number;
   status: "matched" | "missing" | "needs_review";
   approved?: boolean;
+  autoFilled?: boolean;
 }
 
 /**

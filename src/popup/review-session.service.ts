@@ -2,9 +2,11 @@ import type {
   ClassifiedField,
   DetectedField,
   FieldMatch,
+  FillResult,
 } from "../shared/types";
 
 const REVIEW_SESSION_KEY = "fillom_review_session";
+export const SESSION_TTL_MS = 15 * 60 * 1000;
 
 /**
  * Serializable snapshot of the active Review & Fill session.
@@ -15,29 +17,47 @@ export interface ReviewSessionState {
   fields: DetectedField[];
   classifications: ClassifiedField[];
   matches: FieldMatch[];
+  autoFillResult?: FillResult | null;
   updatedAt: string;
 }
 
 /**
  * Persists and hydrates the active Review session in chrome.storage.local
- * so closing the popup mid-review preserves detected fields, edits, and approvals.
+ * with automatic expiration (15 min TTL) when abandoned.
  */
 export const reviewSessionService = {
   /**
-   * Loads the last saved review session if one exists.
+   * Loads the last saved review session if it has not expired.
+   * Clears and returns null if older than SESSION_TTL_MS.
    */
   async load(): Promise<ReviewSessionState | null> {
+    let session: ReviewSessionState | null = null;
+
     if (typeof chrome !== "undefined" && chrome.storage?.local) {
       const res = await chrome.storage.local.get(REVIEW_SESSION_KEY);
-      return (res[REVIEW_SESSION_KEY] as ReviewSessionState) ?? null;
+      session = (res[REVIEW_SESSION_KEY] as ReviewSessionState) ?? null;
+    } else {
+      const raw = globalThis.localStorage?.getItem(REVIEW_SESSION_KEY);
+      if (raw) {
+        try {
+          session = JSON.parse(raw) as ReviewSessionState;
+        } catch {
+          session = null;
+        }
+      }
     }
-    const raw = globalThis.localStorage?.getItem(REVIEW_SESSION_KEY);
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw) as ReviewSessionState;
-    } catch {
+
+    if (!session) return null;
+
+    const ageMs = Date.now() - Date.parse(session.updatedAt);
+    const isExpired = Number.isNaN(ageMs) || ageMs > SESSION_TTL_MS;
+
+    if (isExpired) {
+      await this.clear();
       return null;
     }
+
+    return session;
   },
 
   /**

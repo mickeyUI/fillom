@@ -1,3 +1,4 @@
+import Groq from "groq-sdk";
 import type { AIProvider } from "./provider";
 import { requireAIConfig } from "./provider";
 import {
@@ -24,57 +25,53 @@ function parseJsonResponse(raw: string): unknown {
 }
 
 /**
- * Sends a chat completion request to an OpenAI-compatible endpoint with JSON output
- * and handles HTTP/rate-limit errors cleanly.
+ * Sends a structured JSON chat completion request via the official Groq SDK.
  */
-async function callOpenAICompatible(
+async function callGroq(
   systemPrompt: string,
   userPrompt: string
 ): Promise<string> {
-  const settings = await requireAIConfig();
-  const baseUrl = settings.aiConfig.baseUrl.replace(/\/+$/, "");
-  const url = `${baseUrl}/chat/completions`;
+  const { settings, apiKey } = await requireAIConfig();
+  const client = new Groq({
+    apiKey,
+    dangerouslyAllowBrowser: true,
+  });
 
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${settings.aiConfig.apiKey.trim()}`,
-    },
-    body: JSON.stringify({
-      model: settings.aiConfig.model || "gpt-4o-mini",
+  try {
+    const completion = await client.chat.completions.create({
+      model: settings.aiConfig.model || "openai/gpt-oss-120b",
       temperature: 0.1,
       response_format: { type: "json_object" },
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
       ],
-    }),
-  });
+    });
 
-  if (response.status === 429) {
-    throw new Error("AI provider rate limit exceeded. Please try again shortly.");
+    const content = completion.choices[0]?.message?.content;
+    if (!content) {
+      throw new Error("Groq returned an empty response.");
+    }
+    return content;
+  } catch (err: unknown) {
+    if (
+      err instanceof Groq.APIError &&
+      err.status === 429
+    ) {
+      throw new Error("Groq rate limit exceeded. Please try again shortly.");
+    }
+    if (err instanceof Error) {
+      throw new Error(`Groq API error: ${err.message}`);
+    }
+    throw new Error("Unknown Groq API error.");
   }
-  if (!response.ok) {
-    const errText = await response.text().catch(() => response.statusText);
-    throw new Error(`AI provider error (${response.status}): ${errText}`);
-  }
-
-  const data = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  const content = data.choices?.[0]?.message?.content;
-  if (!content) {
-    throw new Error("AI provider returned an empty response.");
-  }
-  return content;
 }
 
 /**
- * OpenAI-compatible AIProvider implementation supporting OpenAI, Groq, OpenRouter,
- * or any user-configured proxy endpoint.
+ * Groq SDK AIProvider implementation for CV extraction, field classification,
+ * and factual application answer generation.
  */
-export const openAIProvider: AIProvider = {
+export const groqProvider: AIProvider = {
   /**
    * Extracts structured UserProfile fields from raw resume text.
    */
@@ -85,7 +82,7 @@ export const openAIProvider: AIProvider = {
       'Return JSON with keys: "personal" (fullName, email, phone, country, address, dateOfBirth, linkedin, github, portfolio), "education" (array of {institution, degree, field, startDate, endDate, gpa, description}), "skills" (array of {name, category} where category is one of programming|framework|database|tool|technical|soft), "experience" (array of {organization, position, description, startDate, endDate}), "projects" (array of {name, description, technologies, url}), "certifications" (array of {name, issuer, issueDate}).',
     ].join(" ");
 
-    const raw = await callOpenAICompatible(
+    const raw = await callGroq(
       systemPrompt,
       `Extract structured profile JSON from this resume:\n\n${text.slice(0, 24000)}`
     );
@@ -139,7 +136,7 @@ export const openAIProvider: AIProvider = {
       context: f.context?.slice(0, 200),
     }));
 
-    const raw = await callOpenAICompatible(
+    const raw = await callGroq(
       systemPrompt,
       JSON.stringify({ fields: sanitizedFields })
     );
@@ -183,7 +180,7 @@ export const openAIProvider: AIProvider = {
       certifications: profile.certifications,
     };
 
-    const raw = await callOpenAICompatible(
+    const raw = await callGroq(
       systemPrompt,
       JSON.stringify({
         question: question.slice(0, 1000),

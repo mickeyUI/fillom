@@ -1,21 +1,31 @@
 import React, { useEffect, useState } from "react";
-import { Save, Trash2, ShieldAlert, Check } from "lucide-react";
+import { Save, Trash2, ShieldAlert, Check, Cpu } from "lucide-react";
 import { settingsService } from "../../settings/settings.service";
 import { profileService } from "../../profile/profile.service";
+import { getGroqApiKey } from "../../ai/provider";
+import { HistoryPage } from "./HistoryPage";
 import {
   DEFAULT_SETTINGS,
   type AnswerLength,
   type ExtensionSettings,
 } from "../../shared/types";
 
+const GROQ_MODELS = [
+  { id: "openai/gpt-oss-120b", label: "GPT-OSS 120B" },
+  { id: "openai/gpt-oss-20b", label: "GPT-OSS 20B" },
+  { id: "llama-3.1-8b-instant", label: "Llama 3.1 8B Instant" },
+];
+
 /**
- * Settings screen for configuring OpenAI-compatible AI credentials,
- * AI consent, answer length preferences, and local data deletion.
+ * Settings screen for Groq model selection, AI consent,
+ * answer length preferences, and local data deletion.
  */
 export function SettingsPage(): React.ReactElement {
   const [settings, setSettings] = useState<ExtensionSettings>(DEFAULT_SETTINGS);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+
+  const hasGroqKey = getGroqApiKey().length > 0;
 
   useEffect(() => {
     void settingsService.getSettings().then(setSettings);
@@ -53,9 +63,28 @@ export function SettingsPage(): React.ReactElement {
 
       <form onSubmit={handleSave} className="space-y-3">
         <div className="border border-slate-200 rounded-lg p-3 space-y-2.5 bg-white">
-          <div className="text-xs font-semibold text-slate-800">
-            AI Provider (OpenAI-Compatible)
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+              <Cpu className="w-4 h-4 text-indigo-600" />
+              <span>Groq AI Configuration</span>
+            </div>
+            <span
+              className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                hasGroqKey
+                  ? "bg-emerald-100 text-emerald-700"
+                  : "bg-amber-100 text-amber-800"
+              }`}
+            >
+              {hasGroqKey ? ".env Key Loaded" : ".env Key Missing"}
+            </span>
           </div>
+
+          {!hasGroqKey && (
+            <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded p-2">
+              Add <code>GROQ_API_KEY=...</code> to your <code>.env</code> file
+              and run <code>npm run build</code> to enable AI features.
+            </p>
+          )}
 
           <label className="flex items-start gap-2 text-xs text-slate-700 bg-slate-50 p-2 rounded border border-slate-200">
             <input
@@ -71,54 +100,15 @@ export function SettingsPage(): React.ReactElement {
             />
             <span>
               Allow Fillom to send CV text, ambiguous form labels, or profile
-              context to my configured AI endpoint when requested.
+              context to Groq when requested.
             </span>
           </label>
 
           <label className="block">
             <span className="text-[11px] font-medium text-slate-600">
-              API Base URL (or Proxy URL)
+              Groq Model
             </span>
-            <input
-              type="url"
-              required
-              value={settings.aiConfig.baseUrl}
-              onChange={(e) =>
-                setSettings((prev) => ({
-                  ...prev,
-                  aiConfig: { ...prev.aiConfig, baseUrl: e.target.value },
-                }))
-              }
-              placeholder="https://api.openai.com/v1"
-              className="mt-0.5 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-            />
-          </label>
-
-          <label className="block">
-            <span className="text-[11px] font-medium text-slate-600">
-              API Key (stored locally in chrome.storage.local)
-            </span>
-            <input
-              type="password"
-              value={settings.aiConfig.apiKey}
-              onChange={(e) =>
-                setSettings((prev) => ({
-                  ...prev,
-                  aiConfig: { ...prev.aiConfig, apiKey: e.target.value },
-                }))
-              }
-              placeholder="sk-..."
-              className="mt-0.5 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-            />
-          </label>
-
-          <label className="block">
-            <span className="text-[11px] font-medium text-slate-600">
-              Model
-            </span>
-            <input
-              type="text"
-              required
+            <select
               value={settings.aiConfig.model}
               onChange={(e) =>
                 setSettings((prev) => ({
@@ -126,9 +116,14 @@ export function SettingsPage(): React.ReactElement {
                   aiConfig: { ...prev.aiConfig, model: e.target.value },
                 }))
               }
-              placeholder="gpt-4o-mini"
-              className="mt-0.5 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs"
-            />
+              className="mt-0.5 w-full rounded border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+            >
+              {GROQ_MODELS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label} ({m.id})
+                </option>
+              ))}
+            </select>
           </label>
 
           <label className="block">
@@ -197,6 +192,10 @@ export function SettingsPage(): React.ReactElement {
             </button>
           </div>
         )}
+      </div>
+
+      <div className="border border-slate-200 rounded-lg p-3 bg-white">
+        <HistoryPage />
       </div>
     </div>
   );

@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "AI-powered browser autofill agent that analyses forms, matches your saved profile, and fills approved fields.",
   "permissions": ["activeTab", "scripting", "storage"],
-  "host_permissions": ["https://*/*", "http://localhost/*"],
+  "optional_host_permissions": ["https://*/*", "http://localhost/*"],
   "action": {
     "default_popup": "popup.html",
     "default_title": "Fillom — AI Autofill Agent",
@@ -22,12 +22,5 @@
   "background": {
     "service_worker": "service-worker.js",
     "type": "module"
-  },
-  "content_scripts": [
-    {
-      "matches": ["http://*/*", "https://*/*"],
-      "js": ["content.js"],
-      "run_at": "document_idle"
-    }
-  ]
+  }
 }

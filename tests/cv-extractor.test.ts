@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildCVReview, extractCVWithReview } from "../src/ai/cv-extractor";
+import { ExtractedCVSchema } from "../src/ai/schemas";
 import type { AIProvider } from "../src/ai/provider";
 import type { UserProfile } from "../src/shared/types";
 
@@ -116,5 +117,54 @@ describe("Phase 3: CV Extraction & Duplicate Detection", () => {
       extractCVWithReview("   ", existingProfile, unusedProvider)
     ).rejects.toThrow("no readable text");
     expect(buildCVReview(existingProfile, existingProfile).duplicateSkillIds.size).toBe(1);
+  });
+
+  it("normalizes null values emitted by JSON-mode LLMs in ExtractedCVSchema", () => {
+    const parsed = ExtractedCVSchema.parse({
+      personal: {
+        fullName: "Ada Lovelace",
+        email: "ada@example.com",
+        phone: null,
+        country: "UK",
+        dateOfBirth: null,
+        linkedin: null,
+      },
+      education: [
+        {
+          institution: "University of London",
+          degree: "BSc",
+          field: null,
+          gpa: null,
+        },
+      ],
+      skills: [{ name: "TypeScript", category: "unknown_cat" }],
+      experience: [
+        {
+          organization: "Lab",
+          position: "Engineer",
+          description: "Built tools",
+          endDate: null,
+        },
+      ],
+      projects: [
+        {
+          name: "Fillom",
+          description: "Autofill",
+          technologies: null,
+          url: null,
+        },
+      ],
+      certifications: null,
+    });
+
+    expect(parsed.personal.phone).toBe("");
+    expect(parsed.personal.dateOfBirth).toBeUndefined();
+    expect(parsed.education[0].field).toBe("");
+    expect(parsed.education[0].gpa).toBeUndefined();
+    expect(parsed.skills[0].category).toBe("technical");
+    expect(parsed.experience[0].endDate).toBeUndefined();
+    expect(parsed.projects[0].url).toBeUndefined();
+    expect(parsed.projects[0].technologies).toEqual([]);
+    expect(parsed.certifications).toEqual([]);
   });
 });

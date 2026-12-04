@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Plus, Trash2, Save, Edit3, Check, X } from "lucide-react";
 import { profileService } from "../profile.service";
 import { CVImportPanel } from "../components/CVImportModal";
+import { DocumentsPage } from "../../popup/pages/DocumentsPage";
 import type {
   Certification,
   Education,
@@ -20,7 +21,8 @@ type ProfileSection =
   | "skills"
   | "experience"
   | "projects"
-  | "certifications";
+  | "certifications"
+  | "documents";
 
 const SKILL_CATEGORIES: SkillCategory[] = [
   "programming",
@@ -194,6 +196,7 @@ export function ProfilePage(): React.ReactElement {
             ["experience", `Exp (${profile.experience.length})`],
             ["projects", `Proj (${profile.projects.length})`],
             ["certifications", `Certs (${profile.certifications.length})`],
+            ["documents", `Docs (${profile.documents.length})`],
           ] as [ProfileSection, string][]
         ).map(([key, label]) => (
           <button
@@ -819,6 +822,8 @@ export function ProfilePage(): React.ReactElement {
           ))}
         </div>
       )}
+
+      {activeSection === "documents" && <DocumentsPage />}
     </div>
   );
 }

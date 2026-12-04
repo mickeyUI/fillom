@@ -1,4 +1,4 @@
-import { openAIProvider } from "./openai-provider";
+import { groqProvider } from "./groq-provider";
 import type { AIProvider } from "./provider";
 import type { AnswerLength, UserProfile } from "../shared/types";
 
@@ -19,7 +19,7 @@ export async function generateApplicationAnswer({
   profile,
   length = "medium",
   context,
-  provider = openAIProvider,
+  provider = groqProvider,
 }: GenerateAnswerParams): Promise<string> {
   const trimmed = question.trim();
   if (!trimmed) {

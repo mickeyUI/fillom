@@ -30,6 +30,7 @@ function copyExtensionAssets() {
 }
 
 export default defineConfig({
+  envPrefix: ["VITE_", "GROQ_"],
   plugins: [react(), copyExtensionAssets()],
   build: {
     outDir: "dist",

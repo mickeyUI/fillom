@@ -1,4 +1,4 @@
-import { openAIProvider } from "./openai-provider";
+import { groqProvider } from "./groq-provider";
 import type { AIProvider } from "./provider";
 import type {
   Certification,
@@ -111,7 +111,7 @@ export function buildCVReview(
 export async function extractCVWithReview(
   documentText: string,
   existingProfile: UserProfile,
-  provider: AIProvider = openAIProvider
+  provider: AIProvider = groqProvider
 ): Promise<CVExtractionReview> {
   if (!documentText.trim()) {
     throw new Error("The uploaded CV appears to contain no readable text.");

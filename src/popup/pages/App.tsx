@@ -1,59 +1,36 @@
 import React, { useEffect, useState } from "react";
 import {
-  Home,
+  Sparkles,
   User,
-  FileText,
-  CheckSquare,
   Settings as SettingsIcon,
-  History as HistoryIcon,
   ExternalLink,
 } from "lucide-react";
-import { HomePage } from "./HomePage";
+import { AnalysePage } from "./AnalysePage";
 import { ProfilePage } from "../../profile/pages/ProfilePage";
-import { DocumentsPage } from "./DocumentsPage";
-import { ReviewPage } from "./ReviewPage";
-import { HistoryPage } from "./HistoryPage";
 import { SettingsPage } from "./SettingsPage";
-import { sendRuntimeMessage } from "../../shared/messaging/messages";
+import { sendRuntimeMessage, type SerializedFilePayload } from "../../shared/messaging/messages";
+import { documentService } from "../../documents/document.service";
+import { historyRepository } from "../../database/history.repository";
 import { profileService } from "../../profile/profile.service";
 import { settingsService } from "../../settings/settings.service";
 import { learnedMappingsRepository } from "../../database/learned-mappings.repository";
 import { reviewSessionService } from "../review-session.service";
 import { classifyFieldsHybrid } from "../../ai/field-classifier";
+import { getGroqApiKey } from "../../ai/provider";
 import { matchAllFields } from "../../content/matcher";
 import type {
   ClassifiedField,
   DetectedField,
   FieldMatch,
+  FillResult,
   UserProfile,
 } from "../../shared/types";
 
-type ScreenKey =
-  | "home"
-  | "profile"
-  | "documents"
-  | "review"
-  | "settings"
-  | "history";
+type ScreenKey = "analyse" | "profile" | "settings";
 
 const NAV_ITEMS: { key: ScreenKey; label: string; icon: React.ReactNode }[] = [
-  { key: "home", label: "Home", icon: <Home className="w-4 h-4" /> },
+  { key: "analyse", label: "Analyse", icon: <Sparkles className="w-4 h-4" /> },
   { key: "profile", label: "Profile", icon: <User className="w-4 h-4" /> },
-  {
-    key: "documents",
-    label: "Docs",
-    icon: <FileText className="w-4 h-4" />,
-  },
-  {
-    key: "review",
-    label: "Review",
-    icon: <CheckSquare className="w-4 h-4" />,
-  },
-  {
-    key: "history",
-    label: "History",
-    icon: <HistoryIcon className="w-4 h-4" />,
-  },
   {
     key: "settings",
     label: "Settings",
@@ -74,12 +51,16 @@ function openInFullTab(screen: ScreenKey): void {
 
 /**
  * Root application shell for Fillom supporting both compact popup mode (~420x600)
- * and full-tab mode across all 6 screens.
+ * and full-tab mode across 3 streamlined tabs: Analyse, Profile (with Docs), and Settings (with History).
  */
 export function App(): React.ReactElement {
   const params = new URLSearchParams(window.location.search);
   const isFullTab = params.get("tab") === "1";
-  const initialScreen = (params.get("screen") as ScreenKey) || "home";
+  const paramScreen = params.get("screen") as ScreenKey | null;
+  const initialScreen: ScreenKey =
+    paramScreen && ["analyse", "profile", "settings"].includes(paramScreen)
+      ? paramScreen
+      : "analyse";
 
   const [activeScreen, setActiveScreen] = useState<ScreenKey>(initialScreen);
   const [analysing, setAnalysing] = useState(false);
@@ -88,11 +69,13 @@ export function App(): React.ReactElement {
   const [detectedFields, setDetectedFields] = useState<DetectedField[]>([]);
   const [classifications, setClassifications] = useState<ClassifiedField[]>([]);
   const [matches, setMatches] = useState<FieldMatch[]>([]);
+  const [autoFillResult, setAutoFillResult] = useState<FillResult | null>(null);
   const [loadedProfile, setLoadedProfile] = useState<UserProfile | null>(null);
 
   useEffect(() => {
     /**
-     * Hydrates any previously saved review session and user profile on popup open.
+     * Hydrates a fresh review session if it has not expired, preserving progress
+     * even if the user temporarily switches tabs to look up information.
      */
     async function hydrateSession(): Promise<void> {
       const [session, profile] = await Promise.all([
@@ -105,19 +88,34 @@ export function App(): React.ReactElement {
         setDetectedFields(session.fields);
         setClassifications(session.classifications);
         setMatches(session.matches);
+        setAutoFillResult(session.autoFillResult ?? null);
       }
     }
     void hydrateSession();
   }, []);
 
   /**
+   * Clears the current review session so the user can start from a fresh Analyse page.
+   */
+  async function handleClearSession(): Promise<void> {
+    await reviewSessionService.clear();
+    setPageInfo({ url: "", pageTitle: "" });
+    setDetectedFields([]);
+    setClassifications([]);
+    setMatches([]);
+    setAutoFillResult(null);
+    setAnalysisError(null);
+  }
+
+  /**
    * Triggers DOM extraction on the active tab, classifies detected fields,
    * matches them against the saved profile and learned domain mappings,
-   * persists the session, and opens the Review screen.
+   * immediately autofills matched fields, and keeps unmatched/AI fields for approval.
    */
   async function handleAnalyseAndAutofill(): Promise<void> {
     setAnalysing(true);
     setAnalysisError(null);
+    setAutoFillResult(null);
     try {
       const response = await sendRuntimeMessage<{
         fields: DetectedField[];
@@ -135,8 +133,7 @@ export function App(): React.ReactElement {
         learnedMappingsRepository.getMappingsForUrl(response.data.url),
       ]);
 
-      const useAI =
-        settings.aiConsentGranted && settings.aiConfig.apiKey.trim().length > 0;
+      const useAI = settings.aiConsentGranted && getGroqApiKey().length > 0;
       const cls = await classifyFieldsHybrid(response.data.fields, { useAI });
       const matched = matchAllFields(
         response.data.fields,
@@ -145,22 +142,68 @@ export function App(): React.ReactElement {
         learned
       );
 
+      // Automatically fill fields that matched the profile (never consent or AI questions)
+      const autoTargets = matched.filter(
+        (m) => m.status === "matched" && m.approved
+      );
+      let initialFillResult: FillResult | null = null;
+      let finalMatches = matched;
+
+      if (autoTargets.length > 0) {
+        const files: Record<string, SerializedFilePayload> = {};
+        for (const m of autoTargets) {
+          if (m.documentId && !files[m.documentId]) {
+            const serialized = await documentService.serializeForContentScript(
+              m.documentId
+            );
+            if (serialized) files[m.documentId] = serialized;
+          }
+        }
+
+        const fillRes = await sendRuntimeMessage<FillResult>({
+          type: "FILL_FIELDS",
+          matches: autoTargets,
+          files,
+        });
+
+        if (fillRes.ok) {
+          initialFillResult = fillRes.data;
+          const succeededIds = new Set(
+            fillRes.data.details
+              .filter((d) => d.success && d.verified)
+              .map((d) => d.fieldId)
+          );
+          finalMatches = matched.map((m) =>
+            succeededIds.has(m.fieldId) ? { ...m, autoFilled: true } : m
+          );
+          await historyRepository.addEntry({
+            url: response.data.url,
+            pageTitle: response.data.pageTitle,
+            totalFields: response.data.fields.length,
+            filledCount: fillRes.data.success,
+            failedCount: fillRes.data.failed,
+          });
+        }
+      }
+
       setPageInfo({
         url: response.data.url,
         pageTitle: response.data.pageTitle,
       });
       setDetectedFields(response.data.fields);
       setClassifications(cls);
-      setMatches(matched);
+      setMatches(finalMatches);
+      setAutoFillResult(initialFillResult);
       setLoadedProfile(profile);
       await reviewSessionService.save({
         url: response.data.url,
         pageTitle: response.data.pageTitle,
         fields: response.data.fields,
         classifications: cls,
-        matches: matched,
+        matches: finalMatches,
+        autoFillResult: initialFillResult,
       });
-      setActiveScreen("review");
+      setActiveScreen("analyse");
     } catch (err: unknown) {
       setAnalysisError(
         err instanceof Error ? err.message : "Failed to analyse active tab."
@@ -222,34 +265,28 @@ export function App(): React.ReactElement {
       </header>
 
       <main className="flex-1 overflow-y-auto p-4">
-        {activeScreen === "home" && (
-          <HomePage
-            analysing={analysing}
-            error={analysisError}
-            onAnalyseAndAutofill={handleAnalyseAndAutofill}
-            onNavigateProfile={() => setActiveScreen("profile")}
-          />
-        )}
-        {activeScreen === "profile" && <ProfilePage />}
-        {activeScreen === "documents" && <DocumentsPage />}
-        {activeScreen === "review" && (
-          <ReviewPage
+        {activeScreen === "analyse" && (
+          <AnalysePage
             url={pageInfo.url}
             pageTitle={pageInfo.pageTitle}
             fields={detectedFields}
             classifications={classifications}
             matches={matches}
+            autoFillResult={autoFillResult}
             profile={loadedProfile}
             analysing={analysing}
+            analysisError={analysisError}
             onAnalyse={handleAnalyseAndAutofill}
+            onClear={handleClearSession}
             onUpdateMatch={handleUpdateMatch}
+            onNavigateProfile={() => setActiveScreen("profile")}
           />
         )}
-        {activeScreen === "history" && <HistoryPage />}
+        {activeScreen === "profile" && <ProfilePage />}
         {activeScreen === "settings" && <SettingsPage />}
       </main>
 
-      <nav className="border-t border-slate-200 bg-slate-50 grid grid-cols-6 shrink-0">
+      <nav className="border-t border-slate-200 bg-slate-50 grid grid-cols-3 shrink-0">
         {NAV_ITEMS.map((item) => {
           const isActive = activeScreen === item.key;
           return (

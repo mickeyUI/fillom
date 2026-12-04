@@ -4,11 +4,9 @@
 export type AnswerLength = "short" | "medium" | "long";
 
 /**
- * OpenAI-compatible AI provider configuration stored in chrome.storage.local.
+ * Groq AI provider configuration stored in chrome.storage.local (no BYOK key).
  */
 export interface AIProviderConfig {
-  baseUrl: string;
-  apiKey: string;
   model: string;
 }
 
@@ -28,9 +26,7 @@ export interface ExtensionSettings {
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   aiConsentGranted: false,
   aiConfig: {
-    baseUrl: "https://api.openai.com/v1",
-    apiKey: "",
-    model: "gpt-4o-mini",
+    model: "openai/gpt-oss-120b",
   },
   defaultAnswerLength: "medium",
   activeProfileId: "default-profile",

@@ -1,6 +1,17 @@
 import { DEFAULT_SETTINGS, type ExtensionSettings } from "../shared/types";
 
 const SETTINGS_KEY = "fillom_settings";
+const DEPRECATED_MODELS = new Set(["llama-3.3-70b-versatile", "gpt-4o-mini"]);
+
+/**
+ * Replaces deprecated or legacy model IDs with the current default Groq model.
+ */
+function normalizeModelId(model?: string): string {
+  if (!model || DEPRECATED_MODELS.has(model)) {
+    return DEFAULT_SETTINGS.aiConfig.model;
+  }
+  return model;
+}
 
 /**
  * Service for reading and persisting extension settings in chrome.storage.local
@@ -20,6 +31,7 @@ export const settingsService = {
         aiConfig: {
           ...DEFAULT_SETTINGS.aiConfig,
           ...(saved?.aiConfig ?? {}),
+          model: normalizeModelId(saved?.aiConfig?.model),
         },
       };
     }
@@ -34,6 +46,7 @@ export const settingsService = {
         aiConfig: {
           ...DEFAULT_SETTINGS.aiConfig,
           ...(parsed.aiConfig ?? {}),
+          model: normalizeModelId(parsed.aiConfig?.model),
         },
       };
     } catch {

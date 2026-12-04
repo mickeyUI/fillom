@@ -5,7 +5,10 @@ import { classifyFieldsDeterministic } from "../src/content/classifier";
 import { extractFormFields } from "../src/content/extractor";
 import { autofillFields } from "../src/content/autofill";
 import { highlightFieldElement } from "../src/content/highlighter";
-import { reviewSessionService } from "../src/popup/review-session.service";
+import {
+  reviewSessionService,
+  SESSION_TTL_MS,
+} from "../src/popup/review-session.service";
 import type { DetectedField, UserProfile } from "../src/shared/types";
 
 describe("Improvements 1–5: Learned Mappings, Custom Select, Highlighting & Session", () => {
@@ -182,5 +185,19 @@ describe("Improvements 1–5: Learned Mappings, Custom Select, Highlighting & Se
     const loaded = await reviewSessionService.load();
     expect(loaded?.pageTitle).toBe("Test Form");
     expect(loaded?.matches[0].value).toBe("Ada");
+
+    // Expired session (> 15 min) is cleared automatically
+    localStorage.setItem(
+      "fillom_review_session",
+      JSON.stringify({
+        url: "https://example.com/form",
+        pageTitle: "Old Form",
+        fields: [],
+        classifications: [],
+        matches: [],
+        updatedAt: new Date(Date.now() - SESSION_TTL_MS - 1000).toISOString(),
+      })
+    );
+    expect(await reviewSessionService.load()).toBeNull();
   });
 });

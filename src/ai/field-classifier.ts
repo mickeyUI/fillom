@@ -1,5 +1,5 @@
 import { classifyFieldsDeterministic } from "../content/classifier";
-import { openAIProvider } from "./openai-provider";
+import { groqProvider } from "./groq-provider";
 import type { AIProvider } from "./provider";
 import type { ClassifiedField, DetectedField } from "../shared/types";
 
@@ -27,7 +27,7 @@ export async function classifyFieldsHybrid(
   }
 
   const ambiguousFields = fields.filter((f) => ambiguousIds.has(f.id));
-  const provider = options.provider ?? openAIProvider;
+  const provider = options.provider ?? groqProvider;
   const aiResults = await provider.classifyFields(ambiguousFields);
   const aiMap = new Map(aiResults.map((r) => [r.fieldId, r]));
 
