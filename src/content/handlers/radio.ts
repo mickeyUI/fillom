@@ -1,6 +1,25 @@
 import { dispatchChangeEvents } from "./events";
 
 /**
+ * Resolves the human-readable label text for a radio button from a wrapping
+ * <label> or an associated <label for="..."> element.
+ */
+function getRadioLabelText(
+  radio: HTMLInputElement,
+  root: Document | ShadowRoot
+): string {
+  const wrapping = radio.closest("label")?.textContent?.trim();
+  if (wrapping) return wrapping.toLowerCase();
+  if (radio.id) {
+    const assoc = root
+      .querySelector(`label[for="${CSS.escape(radio.id)}"]`)
+      ?.textContent?.trim();
+    if (assoc) return assoc.toLowerCase();
+  }
+  return "";
+}
+
+/**
  * Selects the matching radio button in a radio group by option label or value.
  */
 export function fillRadioElement(
@@ -26,14 +45,16 @@ export function fillRadioElement(
     : [element];
 
   for (const radio of radios) {
-    const labelText =
-      radio.closest("label")?.textContent?.trim().toLowerCase() ?? "";
+    const labelText = getRadioLabelText(radio, root);
     const radioVal = radio.value.trim().toLowerCase();
     if (
       radioVal === target ||
       labelText === target ||
       labelText.includes(target)
     ) {
+      if (!radio.checked) {
+        radio.click();
+      }
       radio.checked = true;
       dispatchChangeEvents(radio);
       return true;

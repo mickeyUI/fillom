@@ -45,7 +45,21 @@ export async function saveFieldValueToProfile(
       break;
 
     case "phone":
-      await profileService.savePersonal({ ...profile.personal, phone: strVal });
+      if (
+        /\b(country\s*code|dial\s*code|calling\s*code|phone.*code)\b/i.test(
+          labelLower
+        )
+      ) {
+        await profileService.savePersonal({
+          ...profile.personal,
+          phoneCountryCode: strVal,
+        });
+      } else {
+        await profileService.savePersonal({
+          ...profile.personal,
+          phone: strVal,
+        });
+      }
       break;
 
     case "address":

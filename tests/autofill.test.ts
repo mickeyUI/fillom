@@ -559,4 +559,113 @@ describe("Phase 7 & 8: Autofill Handlers, File Upload & Verification", () => {
     expect((document.getElementById("grad_year") as HTMLInputElement).value).toBe("2021");
     expect((document.getElementById("emp_start") as HTMLInputElement).value).toBe("2022-03-10");
   });
+
+  it("extracts radio group title from fieldset non-option <label> and fills sibling-labeled radios (Ashby-style)", async () => {
+    document.body.innerHTML = `
+      <div data-field-path="cc0ae658-b1bf-4b0a-9bf7-bd9231647574">
+        <fieldset class="ashby-application-form-input-radio-group">
+          <label class="ashby-application-form-question-title" for="cc0ae658-b1bf-4b0a-9bf7-bd9231647574">What is your level in English</label>
+          <div>
+            <span>
+              <input type="radio" id="radio-0" name="2e0eb489_cc0ae658" />
+            </span>
+            <label for="radio-0">Beginner</label>
+          </div>
+          <div>
+            <span>
+              <input type="radio" id="radio-1" name="2e0eb489_cc0ae658" />
+            </span>
+            <label for="radio-1">Intermediate</label>
+          </div>
+          <div>
+            <span>
+              <input type="radio" id="radio-2" name="2e0eb489_cc0ae658" />
+            </span>
+            <label for="radio-2">Fluent/Native</label>
+          </div>
+        </fieldset>
+      </div>
+    `;
+
+    const fields = extractFormFields(document);
+    expect(fields).toHaveLength(1);
+    expect(fields[0].label).toBe("What is your level in English");
+    expect(fields[0].options).toEqual(["Beginner", "Intermediate", "Fluent/Native"]);
+
+    const result = await autofillFields(
+      [
+        {
+          fieldId: fields[0].id,
+          value: "Intermediate",
+          source: "Manual edit",
+          confidence: 0.95,
+          status: "matched",
+          approved: true,
+        },
+      ],
+      fields
+    );
+    expect(result.failed).toBe(0);
+    expect((document.getElementById("radio-1") as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("does not classify number inputs phrased as questions as application_question", () => {
+    const cls = classifyFieldsDeterministic([
+      {
+        id: "f_sal",
+        tagName: "input",
+        inputType: "number",
+        label: "What is the minimum salary that you would accept in British £ ONLY and per month?",
+        required: true,
+      },
+    ]);
+    expect(cls[0].category).toBe("unknown");
+    expect(cls[0].expectedFormat).toBe("number");
+  });
+
+  it("uses personal.phoneCountryCode for phone country dropdowns without overwriting with phone number", () => {
+    const cls = [
+      { fieldId: "f_code", category: "phone" as const, expectedFormat: "phone", confidence: 0.9 },
+      { fieldId: "f_num", category: "phone" as const, expectedFormat: "phone", confidence: 0.9 },
+    ];
+    const fields = [
+      {
+        id: "f_code",
+        tagName: "div",
+        inputType: "custom-select",
+        label: "Country",
+        name: "phone_country",
+        required: false,
+      },
+      {
+        id: "f_num",
+        tagName: "input",
+        inputType: "tel",
+        label: "Phone",
+        name: "phone",
+        required: true,
+      },
+    ];
+    const profile: UserProfile = {
+      id: "default",
+      personal: {
+        fullName: "Ada",
+        email: "a@b.com",
+        phoneCountryCode: "+254",
+        phone: "0978545555",
+        country: "Kenya",
+      },
+      education: [],
+      skills: [],
+      experience: [],
+      projects: [],
+      certifications: [],
+      documents: [],
+    };
+
+    const matches = matchAllFields(fields, cls, profile);
+    expect(matches[0].value).toBe("+254");
+    expect(matches[0].source).toBe("personal.phoneCountryCode");
+    expect(matches[1].value).toBe("0978545555");
+  });
 });

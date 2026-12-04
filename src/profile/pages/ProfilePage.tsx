@@ -232,6 +232,7 @@ export function ProfilePage(): React.ReactElement {
               [
                 ["fullName", "Full Name", "text", true],
                 ["email", "Email", "email", true],
+                ["phoneCountryCode", "Phone Country Code (e.g. +254)", "text", false],
                 ["phone", "Phone", "tel", true],
                 ["country", "Country", "text", true],
                 ["address", "Address", "text", false],

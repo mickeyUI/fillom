@@ -200,6 +200,53 @@ function detectInputHints(el: HTMLElement, label: string): {
 }
 
 /**
+ * Resolves the group question/title label for a radio button group by checking
+ * ARIA radiogroup attributes, headings/legends, or a non-option <label> in its container.
+ */
+function resolveRadioGroupLabel(
+  input: HTMLInputElement,
+  groupRadios: HTMLInputElement[]
+): string | undefined {
+  const radioGroup = input.closest('[role="radiogroup"]');
+  const ariaLabel = radioGroup?.getAttribute("aria-label")?.trim();
+  if (ariaLabel) return ariaLabel;
+
+  const labelledBy = radioGroup?.getAttribute("aria-labelledby");
+  if (labelledBy) {
+    const text = labelledBy
+      .split(/\s+/)
+      .map((id) => document.getElementById(id)?.textContent?.trim() ?? "")
+      .filter(Boolean)
+      .join(" ");
+    if (text) return text;
+  }
+
+  const container = input.closest(
+    "fieldset, section, [data-field-path], [data-field-entry-id]"
+  );
+  if (container) {
+    const heading = container
+      .querySelector("h2, h3, h4, legend")
+      ?.textContent?.trim();
+    if (heading) return heading;
+
+    const radioIds = new Set(groupRadios.map((r) => r.id).filter(Boolean));
+    const titleLabel = Array.from(container.querySelectorAll("label")).find(
+      (lbl) => {
+        const forId = lbl.getAttribute("for");
+        if (forId && radioIds.has(forId)) return false;
+        if (lbl.querySelector('input[type="radio"]')) return false;
+        return Boolean(lbl.textContent?.trim());
+      }
+    );
+    const titleText = titleLabel?.textContent?.trim();
+    if (titleText) return titleText;
+  }
+
+  return undefined;
+}
+
+/**
  * Inspects the active webpage DOM (including open Shadow DOMs) without modifying it
  * and returns serializable DetectedField descriptors.
  */
@@ -249,15 +296,7 @@ export function extractFormFields(
         );
 
         const options = groupRadios.map((r) => resolveLabel(r));
-        const radioGroupLabel =
-          input
-            .closest('[role="radiogroup"]')
-            ?.getAttribute("aria-label")
-            ?.trim() ||
-          input
-            .closest("section, fieldset")
-            ?.querySelector("h2, h3, h4, legend")
-            ?.textContent?.trim();
+        const radioGroupLabel = resolveRadioGroupLabel(input, groupRadios);
         const fieldId = `field_${counter++}`;
         elementRegistry.set(fieldId, input);
 

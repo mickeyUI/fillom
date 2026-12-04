@@ -52,7 +52,31 @@ describe("Phase 9: AI Answer Generator", () => {
     expect(generateSpy).toHaveBeenCalledWith(
       "Why are you interested in this role?",
       profile,
-      { length: "short", context: "Senior Engineer" }
+      {
+        length: "short",
+        context: "Senior Engineer",
+        inputType: undefined,
+        maxLength: undefined,
+      }
+    );
+
+    await generateApplicationAnswer({
+      question: "What is your minimum salary?",
+      profile,
+      inputType: "number",
+      maxLength: 10,
+      provider: mockProvider,
+    });
+
+    expect(generateSpy).toHaveBeenLastCalledWith(
+      "What is your minimum salary?",
+      profile,
+      {
+        length: "medium",
+        context: undefined,
+        inputType: "number",
+        maxLength: 10,
+      }
     );
   });
 });

@@ -337,18 +337,25 @@ export function matchFieldToProfile(
     case "phone": {
       const phone = profile.personal.phone.trim();
       const isCountryCode =
-        /\b(country\s*code|dial\s*code|calling\s*code|phone.*code)\b/i.test(
+        /\b(country\s*code|dial\s*code|calling\s*code|phone.*code|country)\b/i.test(
           labelLower
-        ) || field.tagName === "select";
+        ) ||
+        field.tagName === "select" ||
+        field.inputType === "custom-select" ||
+        field.isAutocomplete;
       if (isCountryCode) {
+        const savedCode = profile.personal.phoneCountryCode?.trim();
         const dialMatch = phone.match(/^\+\d{1,4}/);
-        const val = dialMatch
-          ? dialMatch[0]
-          : profile.personal.country.trim();
+        const val =
+          savedCode || dialMatch?.[0] || profile.personal.country.trim();
         return {
           fieldId: field.id,
           value: val || null,
-          source: dialMatch ? "personal.phone (code)" : "personal.country",
+          source: savedCode
+            ? "personal.phoneCountryCode"
+            : dialMatch
+              ? "personal.phone (code)"
+              : "personal.country",
           confidence: baseConfidence,
           status: val ? "matched" : "missing",
           approved: Boolean(val),

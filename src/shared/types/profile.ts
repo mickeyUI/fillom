@@ -4,6 +4,7 @@
 export interface PersonalInfo {
   fullName: string;
   email: string;
+  phoneCountryCode?: string;
   phone: string;
   country: string;
   address?: string;

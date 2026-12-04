@@ -162,11 +162,16 @@ export function classifyFieldDeterministic(
     }
   }
 
+  const isOpenTextControl =
+    field.tagName === "textarea" ||
+    ["text", "search", "textbox", "custom"].includes(field.inputType);
+
   if (
     field.tagName === "textarea" ||
-    /\b(why|tell\s*us|describe|explain|how|what|cover\s*letter|motivation)\b|\?/i.test(
-      field.label
-    )
+    (isOpenTextControl &&
+      /\b(why|tell\s*us|describe|explain|how|what|cover\s*letter|motivation)\b|\?/i.test(
+        field.label
+      ))
   ) {
     return {
       fieldId: field.id,
@@ -180,7 +185,7 @@ export function classifyFieldDeterministic(
   return {
     fieldId: field.id,
     category: "unknown",
-    expectedFormat: "text",
+    expectedFormat: field.inputType || "text",
     confidence: 0.25,
   };
 }

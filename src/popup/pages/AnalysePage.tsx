@@ -145,6 +145,8 @@ export function AnalysePage({
         profile,
         length,
         context: [pageTitle, field.context].filter(Boolean).join(" · "),
+        inputType: field.inputType,
+        maxLength: field.maxLength,
       });
       onUpdateMatch(field.id, {
         value: answer,

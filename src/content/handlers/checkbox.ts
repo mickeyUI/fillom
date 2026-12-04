@@ -49,8 +49,16 @@ export function fillCheckboxElement(
     if (group.length > 1) {
       let matchedAny = false;
       for (const box of group) {
+        const assocLabel = box.id
+          ? root
+              .querySelector(`label[for="${CSS.escape(box.id)}"]`)
+              ?.textContent?.trim()
+              .toLowerCase()
+          : undefined;
         const boxLabel =
-          box.closest("label")?.textContent?.trim().toLowerCase() ?? "";
+          box.closest("label")?.textContent?.trim().toLowerCase() ??
+          assocLabel ??
+          "";
         const boxVal = box.value.trim().toLowerCase();
         const shouldCheck = targetValues.some(
           (t) => t === boxVal || boxLabel.includes(t)

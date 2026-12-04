@@ -16,7 +16,12 @@ export interface AIProvider {
   generateAnswer(
     question: string,
     profile: UserProfile,
-    options?: { length?: AnswerLength; context?: string }
+    options?: {
+      length?: AnswerLength;
+      context?: string;
+      inputType?: string;
+      maxLength?: number;
+    }
   ): Promise<string>;
 }
 
