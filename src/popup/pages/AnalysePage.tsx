@@ -6,12 +6,15 @@ import {
   CheckCircle2,
   AlertCircle,
   UserCheck,
+  BookmarkPlus,
+  Check,
 } from "lucide-react";
 import { generateApplicationAnswer } from "../../ai/answer-generator";
 import { documentService } from "../../documents/document.service";
 import { historyRepository } from "../../database/history.repository";
 import { learnedMappingsRepository } from "../../database/learned-mappings.repository";
 import { profileService } from "../../profile/profile.service";
+import { saveFieldValueToProfile } from "../../profile/save-field-to-profile";
 import { settingsService } from "../../settings/settings.service";
 import {
   sendRuntimeMessage,
@@ -39,6 +42,7 @@ interface AnalysePageProps {
   onAnalyse: () => Promise<void>;
   onClear: () => Promise<void>;
   onUpdateMatch: (fieldId: string, patch: Partial<FieldMatch>) => void;
+  onProfileUpdated: (profile: UserProfile) => void;
   onNavigateProfile: () => void;
 }
 
@@ -59,14 +63,23 @@ export function AnalysePage({
   onAnalyse,
   onClear,
   onUpdateMatch,
+  onProfileUpdated,
   onNavigateProfile,
 }: AnalysePageProps): React.ReactElement {
   const [filling, setFilling] = useState(false);
   const [generatingId, setGeneratingId] = useState<string | null>(null);
+  const [savedToProfileIds, setSavedToProfileIds] = useState<Set<string>>(
+    new Set()
+  );
   const [answerLength, setAnswerLength] = useState<AnswerLength>("medium");
   const [fillResult, setFillResult] = useState<FillResult | null>(null);
   const [fillError, setFillError] = useState<string | null>(null);
   const [completeness, setCompleteness] = useState<number>(0);
+
+  useEffect(() => {
+    setFillResult(null);
+    setFillError(null);
+  }, [fields, autoFillResult]);
 
   useEffect(() => {
     if (profile) {
@@ -101,6 +114,20 @@ export function AnalysePage({
         () => undefined
       );
     }
+  }
+
+  /**
+   * Saves a manually entered field value directly to the user's profile/learned store
+   * so future autofill runs fill it automatically.
+   */
+  async function handleSaveToProfile(
+    field: DetectedField,
+    cls: ClassifiedField | undefined,
+    value: string | string[]
+  ): Promise<void> {
+    const updated = await saveFieldValueToProfile(field, cls, value, url);
+    onProfileUpdated(updated);
+    setSavedToProfileIds((prev) => new Set(prev).add(field.id));
   }
 
   /**
@@ -382,7 +409,39 @@ export function AnalysePage({
                       Source:{" "}
                       <strong className="text-slate-700">{match.source}</strong>
                     </span>
-                    <span>Confidence: {Math.round(match.confidence * 100)}%</span>
+                    <div className="flex items-center gap-2">
+                      {displayValue.trim().length > 0 &&
+                        cls?.category !== "consent" &&
+                        cls?.category !== "document_upload" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSaveToProfile(field, cls, match.value!)
+                            }
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium transition ${
+                              savedToProfileIds.has(field.id)
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                            }`}
+                            title="Save this value to your profile for future runs"
+                          >
+                            {savedToProfileIds.has(field.id) ? (
+                              <>
+                                <Check className="w-3 h-3" />
+                                <span>Saved</span>
+                              </>
+                            ) : (
+                              <>
+                                <BookmarkPlus className="w-3 h-3" />
+                                <span>Save to Profile</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      <span>
+                        Confidence: {Math.round(match.confidence * 100)}%
+                      </span>
+                    </div>
                   </div>
 
                   {cls?.category === "document_upload" && profile ? (
@@ -408,6 +467,121 @@ export function AnalysePage({
                         </option>
                       ))}
                     </select>
+                  ) : field.inputType === "switch" ||
+                    (field.inputType === "checkbox" &&
+                      (!field.options || field.options.length <= 1)) ? (
+                    <select
+                      value={displayValue}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onUpdateMatch(field.id, {
+                          value: val || null,
+                          source: "Manual edit",
+                          approved: val.length > 0,
+                        });
+                      }}
+                      className="w-full rounded border border-slate-300 px-2 py-1 text-xs bg-white"
+                    >
+                      <option value="">Select...</option>
+                      <option value="true">Yes / On</option>
+                      <option value="false">No / Off</option>
+                    </select>
+                  ) : (field.inputType === "radio" ||
+                      field.inputType === "select-one") &&
+                    field.options &&
+                    field.options.length > 0 ? (
+                    <select
+                      value={displayValue}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onUpdateMatch(field.id, {
+                          value: val || null,
+                          source: "Manual edit",
+                          approved: val.length > 0,
+                        });
+                      }}
+                      className="w-full rounded border border-slate-300 px-2 py-1 text-xs bg-white"
+                    >
+                      <option value="">Select an option...</option>
+                      {field.options.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (field.inputType === "select-multiple" ||
+                      (field.inputType === "checkbox" &&
+                        field.options &&
+                        field.options.length > 1)) &&
+                    field.options ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {field.options.map((opt) => {
+                        const selectedList = Array.isArray(match.value)
+                          ? match.value
+                          : typeof match.value === "string" && match.value
+                            ? match.value
+                                .split(",")
+                                .map((s) => s.trim())
+                                .filter(Boolean)
+                            : [];
+                        const isChecked = selectedList.some(
+                          (s) => s.toLowerCase() === opt.toLowerCase()
+                        );
+                        return (
+                          <label
+                            key={opt}
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] cursor-pointer ${
+                              isChecked
+                                ? "bg-indigo-50 border-indigo-300 text-indigo-800"
+                                : "bg-white border-slate-300 text-slate-700"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) => {
+                                const next = e.target.checked
+                                  ? [...selectedList, opt]
+                                  : selectedList.filter(
+                                      (s) => s.toLowerCase() !== opt.toLowerCase()
+                                    );
+                                onUpdateMatch(field.id, {
+                                  value: next.length > 0 ? next : null,
+                                  source: "Manual edit",
+                                  approved: next.length > 0,
+                                });
+                              }}
+                            />
+                            <span>{opt}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ) : field.isAutocomplete &&
+                    field.options &&
+                    field.options.length > 0 ? (
+                    <>
+                      <input
+                        type="text"
+                        list={`fillom-dl-${field.id}`}
+                        value={displayValue}
+                        placeholder="Choose or type an option..."
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          onUpdateMatch(field.id, {
+                            value: val,
+                            source: "Manual edit",
+                            approved: val.trim().length > 0,
+                          });
+                        }}
+                        className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                      />
+                      <datalist id={`fillom-dl-${field.id}`}>
+                        {field.options.map((opt) => (
+                          <option key={opt} value={opt} />
+                        ))}
+                      </datalist>
+                    </>
                   ) : cls?.category === "application_question" ? (
                     <div className="space-y-1.5">
                       <textarea
@@ -451,7 +625,7 @@ export function AnalysePage({
                     </div>
                   ) : (
                     <input
-                      type="text"
+                      type={field.inputType === "number" ? "number" : "text"}
                       value={displayValue}
                       placeholder={
                         cls?.category === "consent"

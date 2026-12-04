@@ -1,10 +1,11 @@
 /**
  * Sets an input or textarea value using the native prototype setter so React-controlled
- * components detect the change, then dispatches input and change events.
+ * components detect the change, then dispatches input, change, and optional blur events.
  */
 export function setNativeValue(
   element: HTMLInputElement | HTMLTextAreaElement,
-  value: string
+  value: string,
+  dispatchBlur = true
 ): void {
   const proto =
     element instanceof HTMLTextAreaElement
@@ -19,7 +20,9 @@ export function setNativeValue(
 
   element.dispatchEvent(new Event("input", { bubbles: true }));
   element.dispatchEvent(new Event("change", { bubbles: true }));
-  element.dispatchEvent(new Event("blur", { bubbles: true }));
+  if (dispatchBlur) {
+    element.dispatchEvent(new Event("blur", { bubbles: true }));
+  }
 }
 
 /**

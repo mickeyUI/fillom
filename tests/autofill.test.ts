@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { extractFormFields } from "../src/content/extractor";
+import { classifyFieldsDeterministic } from "../src/content/classifier";
+import { classifyFieldsHybrid } from "../src/ai/field-classifier";
+import { matchAllFields } from "../src/content/matcher";
 import { autofillFields } from "../src/content/autofill";
-import type { FieldMatch } from "../src/shared/types";
+import type { FieldMatch, UserProfile } from "../src/shared/types";
 
 describe("Phase 7 & 8: Autofill Handlers, File Upload & Verification", () => {
   it("fills text, textarea, select, multi-select, radio, checkbox, tags, and verifies results without submitting", async () => {
@@ -184,5 +187,296 @@ describe("Phase 7 & 8: Autofill Handlers, File Upload & Verification", () => {
 
     expect(result.failed).toBe(1);
     expect(result.details[0].requiresManualFallback).toBe(true);
+  });
+
+  it("handles phone country code select, years of experience number, radiogroup, ARIA switch, datalist, and token inputs", async () => {
+    document.body.innerHTML = `
+      <form>
+        <select id="phone_country_code" name="phone_country_code" aria-label="Phone country code">
+          <option value="+254">Kenya (+254)</option>
+          <option value="+1">United States (+1)</option>
+          <option value="+44">United Kingdom (+44)</option>
+        </select>
+
+        <label for="years_experience">Years of experience</label>
+        <input id="years_experience" name="years_experience" type="number" min="0" max="60" />
+
+        <section class="choice-section">
+          <h3>Employment type</h3>
+          <div class="segmented" role="radiogroup" aria-label="Employment type">
+            <label><input type="radio" name="employment_type" value="full_time" /><span>Full-time</span></label>
+            <label><input type="radio" name="employment_type" value="part_time" /><span>Part-time</span></label>
+          </div>
+        </section>
+
+        <label class="switch-row">
+          <span><strong>Currently employed</strong><small>Use a toggle</small></span>
+          <button type="button" role="switch" aria-checked="true" id="employed_switch"><i></i></button>
+          <input type="hidden" name="currently_employed" value="true" />
+        </label>
+
+        <label for="programming_skills_tokens">Programming skills (token input)</label>
+        <div class="token-box compact">
+          <div class="chips">
+            <input id="programming_skills_tokens" type="text" placeholder="Add another programming skill" />
+          </div>
+        </div>
+
+        <label for="job_applying_for">Job applying for</label>
+        <input id="job_applying_for" name="job_applying_for" list="job-roles" placeholder="Choose a job role" />
+        <datalist id="job-roles">
+          <option value="Frontend Developer" />
+          <option value="Backend Developer" />
+        </datalist>
+      </form>
+    `;
+
+    const switchBtn = document.getElementById("employed_switch") as HTMLButtonElement;
+    switchBtn.addEventListener("click", () => {
+      const next = switchBtn.getAttribute("aria-checked") !== "true";
+      switchBtn.setAttribute("aria-checked", String(next));
+    });
+
+    const tokenInput = document.getElementById("programming_skills_tokens") as HTMLInputElement;
+    const chipsContainer = tokenInput.parentElement!;
+    tokenInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && tokenInput.value.trim()) {
+        const hidden = document.createElement("input");
+        hidden.type = "hidden";
+        hidden.value = tokenInput.value.trim();
+        chipsContainer.insertBefore(hidden, tokenInput);
+        tokenInput.value = "";
+      }
+    });
+
+    const profile: UserProfile = {
+      id: "default",
+      personal: {
+        fullName: "Ada Lovelace",
+        email: "ada@example.com",
+        phone: "+254712345678",
+        country: "Kenya",
+      },
+      education: [],
+      skills: [
+        { id: "s1", name: "React", category: "framework" },
+        { id: "s2", name: "TypeScript", category: "programming" },
+      ],
+      experience: [
+        {
+          id: "e1",
+          organization: "Analytical Co",
+          position: "Engineer",
+          description: "Built software",
+          startDate: "2020-01-01",
+          endDate: "2024-01-01",
+        },
+      ],
+      projects: [],
+      certifications: [],
+      documents: [],
+    };
+
+    const fields = extractFormFields(document);
+    const byLabel = (sub: string) =>
+      fields.find((f) => f.label.toLowerCase().includes(sub.toLowerCase()))!;
+
+    expect(byLabel("Employment type").inputType).toBe("radio");
+    expect(byLabel("Employment type").options).toEqual(["Full-time", "Part-time"]);
+    expect(byLabel("Currently employed").inputType).toBe("switch");
+    expect(byLabel("Programming skills").isTagInput).toBe(true);
+    expect(byLabel("Job applying for").isAutocomplete).toBe(true);
+    expect(byLabel("Job applying for").options).toEqual([
+      "Frontend Developer",
+      "Backend Developer",
+    ]);
+
+    const classifications = classifyFieldsDeterministic(fields);
+    const matches = matchAllFields(fields, classifications, profile);
+
+    const yearsMatch = matches.find((m) => m.fieldId === byLabel("Years of experience").id)!;
+    expect(yearsMatch.value).toBe("4");
+
+    const switchMatch = matches.find((m) => m.fieldId === byLabel("Currently employed").id)!;
+    switchMatch.value = "false";
+    switchMatch.approved = true;
+
+    const result = await autofillFields(matches, fields, {});
+    expect(result.failed).toBe(0);
+    expect((document.getElementById("phone_country_code") as HTMLSelectElement).value).toBe("+254");
+    expect((document.getElementById("years_experience") as HTMLInputElement).value).toBe("4");
+    expect(switchBtn.getAttribute("aria-checked")).toBe("false");
+
+    const addedChips = Array.from(
+      chipsContainer.querySelectorAll<HTMLInputElement>('input[type="hidden"]')
+    ).map((h) => h.value);
+    expect(addedChips).toEqual(["React", "TypeScript"]);
+  });
+
+  it("never classifies radio, multi-select, or switch controls as application_question and avoids invalid prose matches", async () => {
+    document.body.innerHTML = `
+      <form>
+        <label for="degree">Highest degree</label>
+        <select id="degree" name="degree">
+          <option value="" disabled>Select degree</option>
+          <option>High school</option>
+          <option>Bachelor's degree</option>
+          <option>Master's degree</option>
+        </select>
+
+        <section class="choice-section">
+          <h3>Employment type</h3>
+          <div role="radiogroup" aria-label="Employment type">
+            <label><input type="radio" name="employment_type" value="full_time" /><span>Full-time</span></label>
+            <label><input type="radio" name="employment_type" value="part_time" /><span>Part-time</span></label>
+          </div>
+        </section>
+
+        <label class="switch-row">
+          <span><strong>Currently employed</strong></span>
+          <button type="button" role="switch" aria-checked="true"><i></i></button>
+        </label>
+
+        <label for="work_locations">Preferred work locations</label>
+        <select id="work_locations" name="work_locations" multiple>
+          <option>Nairobi</option>
+          <option>Remote</option>
+          <option>London</option>
+        </select>
+      </form>
+    `;
+
+    const fields = extractFormFields(document);
+    const mockProvider = {
+      extractCV: vi.fn(),
+      generateAnswer: vi.fn(),
+      classifyFields: vi.fn(async (ambiguous) =>
+        ambiguous.map((f: { id: string }) => ({
+          fieldId: f.id,
+          category: "application_question" as const,
+          expectedFormat: "text",
+          confidence: 0.8,
+        }))
+      ),
+    };
+
+    const cls = await classifyFieldsHybrid(fields, {
+      useAI: true,
+      provider: mockProvider,
+    });
+
+    for (const c of cls) {
+      expect(c.category).not.toBe("application_question");
+    }
+
+    const profile: UserProfile = {
+      id: "default",
+      personal: {
+        fullName: "Ada Lovelace",
+        email: "ada@example.com",
+        phone: "+254712345678",
+        country: "Kenya",
+        address: "Westlands",
+      },
+      education: [
+        {
+          id: "ed1",
+          institution: "Uni",
+          degree: "B.Sc. Computer Science",
+          field: "CS",
+        },
+      ],
+      skills: [],
+      experience: [
+        {
+          id: "ex1",
+          organization: "Acme",
+          position: "Engineer",
+          description: "Built apps",
+          startDate: "2022-01-01",
+          endDate: "Present",
+        },
+      ],
+      projects: [],
+      certifications: [],
+      documents: [],
+    };
+
+    // Simulate AI classifying Employment type as experience and Work locations as address
+    const overriddenCls = cls.map((c) => {
+      const f = fields.find((x) => x.id === c.fieldId)!;
+      if (f.label === "Employment type") return { ...c, category: "experience" as const };
+      if (f.label === "Preferred work locations") return { ...c, category: "address" as const };
+      return c;
+    });
+
+    const matches = matchAllFields(fields, overriddenCls, profile);
+    const byLabel = (sub: string) => {
+      const f = fields.find((x) => x.label.toLowerCase().includes(sub.toLowerCase()))!;
+      return matches.find((m) => m.fieldId === f.id)!;
+    };
+
+    expect(byLabel("Highest degree").value).toBe("Bachelor's degree");
+    expect(byLabel("Employment type").status).toBe("needs_review");
+    expect(byLabel("Employment type").value).toBeNull();
+    expect(byLabel("Preferred work locations").status).toBe("needs_review");
+    expect(byLabel("Preferred work locations").value).toBeNull();
+    expect(byLabel("Currently employed").value).toBe("true");
+  });
+
+  it("extracts clean labels from wrapping <label for=...> around <select> and applies learnedMappings when profile degree does not match options", () => {
+    document.body.innerHTML = `
+      <form>
+        <label class="field" for="degree">
+          <span>Highest degree</span>
+          <select id="degree" name="degree">
+            <option value="" disabled>Select degree</option>
+            <option>High school</option>
+            <option>Bachelor's degree</option>
+            <option>Master's degree</option>
+            <option>Doctorate</option>
+          </select>
+        </label>
+      </form>
+    `;
+
+    const fields = extractFormFields(document);
+    expect(fields).toHaveLength(1);
+    expect(fields[0].label).toBe("Highest degree");
+
+    const cls = classifyFieldsDeterministic(fields);
+    const profile: UserProfile = {
+      id: "default",
+      personal: { fullName: "", email: "", phone: "", country: "" },
+      education: [
+        { id: "ed1", institution: "Uni", degree: "Associate", field: "IT" },
+      ],
+      skills: [],
+      experience: [],
+      projects: [],
+      certifications: [],
+      documents: [],
+    };
+
+    const withoutLearned = matchAllFields(fields, cls, profile);
+    expect(withoutLearned[0].status).toBe("needs_review");
+    expect(withoutLearned[0].value).toBeNull();
+
+    const learned = new Map([
+      [
+        "highest degree",
+        {
+          id: "global.fillom::highest degree",
+          hostname: "global.fillom",
+          normalizedLabel: "highest degree",
+          value: "Bachelor's degree",
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+    ]);
+    const withLearned = matchAllFields(fields, cls, profile, learned);
+    expect(withLearned[0].status).toBe("matched");
+    expect(withLearned[0].value).toBe("Bachelor's degree");
+    expect(withLearned[0].approved).toBe(true);
   });
 });

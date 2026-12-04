@@ -7,6 +7,38 @@ import type {
 } from "../shared/types";
 
 /**
+ * Computes total years of work experience from profile experience entries
+ * that have parseable startDate/endDate values. Returns null if none can be computed.
+ */
+function computeYearsOfExperience(
+  experiences: UserProfile["experience"]
+): number | null {
+  if (!experiences.length) return null;
+  let totalMonths = 0;
+  let parsedAny = false;
+
+  for (const exp of experiences) {
+    if (!exp.startDate) continue;
+    const start = Date.parse(exp.startDate);
+    if (Number.isNaN(start)) continue;
+
+    const endRaw = exp.endDate?.trim();
+    const end =
+      !endRaw || /present|current|now/i.test(endRaw)
+        ? Date.now()
+        : Date.parse(endRaw);
+    if (Number.isNaN(end) || end < start) continue;
+
+    const months = (end - start) / (1000 * 60 * 60 * 24 * 30.4375);
+    totalMonths += months;
+    parsedAny = true;
+  }
+
+  if (!parsedAny) return null;
+  return Math.max(0, Math.round(totalMonths / 12));
+}
+
+/**
  * Splits a full name into first and last name components for forms with separate inputs.
  */
 function splitName(fullName: string): { first: string; last: string } {
@@ -40,8 +72,51 @@ function inferDocumentCategory(field: DetectedField): DocumentCategory {
 }
 
 /**
+ * Checks whether a candidate string matches any option label in a select/radio option list.
+ */
+function matchesOptionList(candidate: string, options: string[]): boolean {
+  const target = candidate.trim().toLowerCase();
+  if (!target) return false;
+  return options.some((opt) => {
+    const optLow = opt.trim().toLowerCase();
+    if (!optLow) return false;
+    return (
+      optLow === target ||
+      optLow.includes(target) ||
+      target.includes(optLow) ||
+      (target.startsWith("+") && optLow.includes(target))
+    );
+  });
+}
+
+/**
+ * Normalizes a degree string (e.g. "B.Sc." -> "Bachelor's degree") against select options.
+ */
+function matchDegreeToOptions(rawDegree: string, options?: string[]): string {
+  if (!options || options.length === 0) return rawDegree;
+  if (matchesOptionList(rawDegree, options)) return rawDegree;
+
+  const lower = rawDegree.toLowerCase();
+  const synPatterns: [RegExp, RegExp][] = [
+    [/\b(b\.?s\.?c?|b\.?a\.?|b\.?eng|b\.?tech|bachelor)/i, /bachelor/i],
+    [/\b(m\.?s\.?c?|m\.?a\.?|m\.?eng|m\.?b\.?a|master)/i, /master/i],
+    [/\b(ph\.?d|doctor|doctorate)/i, /doctor/i],
+    [/\b(high\s*school|secondary|diploma|ged)/i, /high\s*school|secondary/i],
+  ];
+
+  for (const [inputRe, optRe] of synPatterns) {
+    if (inputRe.test(lower)) {
+      const hit = options.find((o) => optRe.test(o));
+      if (hit) return hit;
+    }
+  }
+  return rawDegree;
+}
+
+/**
  * Matches a single classified webpage field against the user's saved profile.
- * Never invents values and never auto-approves consent checkboxes.
+ * Never invents values, never auto-approves consent checkboxes, and never puts
+ * incompatible prose into switches, number inputs, or fixed-option controls.
  */
 export function matchFieldToProfile(
   field: DetectedField,
@@ -50,6 +125,39 @@ export function matchFieldToProfile(
 ): FieldMatch {
   const labelLower = `${field.label} ${field.name ?? ""}`.toLowerCase();
   const baseConfidence = classification.confidence;
+
+  // Handle boolean switches and single toggles before category prose matching
+  if (
+    field.inputType === "switch" ||
+    (field.inputType === "checkbox" &&
+      classification.category !== "consent" &&
+      classification.category !== "skills" &&
+      (!field.options || field.options.length <= 1))
+  ) {
+    if (/currently\s*employed|are\s*you\s*(currently\s*)?employed/i.test(labelLower)) {
+      const hasExplicitCurrent = profile.experience.some(
+        (e) => e.endDate && /present|current|now/i.test(e.endDate)
+      );
+      if (hasExplicitCurrent) {
+        return {
+          fieldId: field.id,
+          value: "true",
+          source: "experience (current)",
+          confidence: 0.9,
+          status: "matched",
+          approved: true,
+        };
+      }
+    }
+    return {
+      fieldId: field.id,
+      value: null,
+      source: "Toggle review",
+      confidence: baseConfidence,
+      status: "needs_review",
+      approved: false,
+    };
+  }
 
   switch (classification.category) {
     case "consent":
@@ -118,14 +226,32 @@ export function matchFieldToProfile(
     }
 
     case "phone": {
-      const val = profile.personal.phone.trim();
+      const phone = profile.personal.phone.trim();
+      const isCountryCode =
+        /\b(country\s*code|dial\s*code|calling\s*code|phone.*code)\b/i.test(
+          labelLower
+        ) || field.tagName === "select";
+      if (isCountryCode) {
+        const dialMatch = phone.match(/^\+\d{1,4}/);
+        const val = dialMatch
+          ? dialMatch[0]
+          : profile.personal.country.trim();
+        return {
+          fieldId: field.id,
+          value: val || null,
+          source: dialMatch ? "personal.phone (code)" : "personal.country",
+          confidence: baseConfidence,
+          status: val ? "matched" : "missing",
+          approved: Boolean(val),
+        };
+      }
       return {
         fieldId: field.id,
-        value: val || null,
+        value: phone || null,
         source: "personal.phone",
         confidence: baseConfidence,
-        status: val ? "matched" : "missing",
-        approved: Boolean(val),
+        status: phone ? "matched" : "missing",
+        approved: Boolean(phone),
       };
     }
 
@@ -224,7 +350,7 @@ export function matchFieldToProfile(
       if (/university|college|school|institution/.test(labelLower)) {
         val = primary.institution;
       } else if (/degree/.test(labelLower)) {
-        val = primary.degree;
+        val = matchDegreeToOptions(primary.degree, field.options);
       } else if (/major|field/.test(labelLower)) {
         val = primary.field;
       } else if (/gpa/.test(labelLower)) {
@@ -243,6 +369,23 @@ export function matchFieldToProfile(
     }
 
     case "experience": {
+      const isYearsField =
+        field.inputType === "number" ||
+        /\byears?\s*(of)?\s*experience\b|\bexperience\s*years?\b/i.test(
+          labelLower
+        );
+      if (isYearsField) {
+        const years = computeYearsOfExperience(profile.experience);
+        return {
+          fieldId: field.id,
+          value: years !== null ? String(years) : null,
+          source: "experience (years)",
+          confidence: baseConfidence,
+          status: years !== null ? "matched" : "missing",
+          approved: years !== null,
+        };
+      }
+
       const primary = profile.experience[0];
       if (!primary) {
         return {
@@ -366,7 +509,34 @@ export function matchAllFields(
       expectedFormat: "text",
       confidence: 0,
     };
-    const baseMatch = matchFieldToProfile(field, cls, profile);
+    let baseMatch = matchFieldToProfile(field, cls, profile);
+
+    // Ensure fixed-option select/radio controls only auto-match if at least one option fits
+    const isFixedChoice =
+      (field.inputType === "radio" ||
+        field.inputType === "select-one" ||
+        field.inputType === "select-multiple") &&
+      field.options &&
+      field.options.length > 0;
+
+    if (isFixedChoice && baseMatch.value !== null) {
+      const candidates = Array.isArray(baseMatch.value)
+        ? baseMatch.value
+        : [baseMatch.value];
+      const hasOptionHit = candidates.some((c) =>
+        matchesOptionList(c, field.options!)
+      );
+      if (!hasOptionHit) {
+        baseMatch = {
+          fieldId: field.id,
+          value: null,
+          source: "Needs selection",
+          confidence: baseMatch.confidence,
+          status: "needs_review",
+          approved: false,
+        };
+      }
+    }
 
     if (
       cls.category !== "consent" &&
@@ -376,14 +546,22 @@ export function matchAllFields(
     ) {
       const learned = learnedMappings.get(normalizeFieldLabel(field.label));
       if (learned) {
-        return {
-          fieldId: field.id,
-          value: learned.value,
-          source: `Learned (${learned.hostname})`,
-          confidence: 0.9,
-          status: "matched",
-          approved: true,
-        };
+        const learnedCandidates = Array.isArray(learned.value)
+          ? learned.value
+          : [learned.value];
+        const learnedFits =
+          !isFixedChoice ||
+          learnedCandidates.some((c) => matchesOptionList(c, field.options!));
+        if (learnedFits) {
+          return {
+            fieldId: field.id,
+            value: learned.value,
+            source: `Learned (${learned.hostname})`,
+            confidence: 0.9,
+            status: "matched",
+            approved: true,
+          };
+        }
       }
     }
 

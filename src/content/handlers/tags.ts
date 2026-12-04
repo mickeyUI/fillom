@@ -1,12 +1,13 @@
 import { setNativeValue } from "./events";
 
 /**
- * Enters each tag value into a tag-based input and dispatches an Enter key event.
+ * Enters each tag value one-by-one into a tag/token input, yielding briefly so
+ * React state updates flush before dispatching Enter to commit each chip.
  */
-export function fillTagElement(
+export async function fillTagElement(
   element: HTMLElement,
   value: string | string[]
-): boolean {
+): Promise<boolean> {
   if (!(element instanceof HTMLInputElement)) {
     return false;
   }
@@ -24,7 +25,8 @@ export function fillTagElement(
 
   element.focus();
   for (const tag of tags) {
-    setNativeValue(element, tag);
+    setNativeValue(element, tag, false);
+    await new Promise((resolve) => setTimeout(resolve, 15));
     element.dispatchEvent(
       new KeyboardEvent("keydown", {
         key: "Enter",
@@ -43,6 +45,7 @@ export function fillTagElement(
         bubbles: true,
       })
     );
+    await new Promise((resolve) => setTimeout(resolve, 15));
   }
   return true;
 }

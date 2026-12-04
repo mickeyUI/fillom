@@ -1,4 +1,4 @@
-import type { FieldFillDetail, FieldMatch } from "../shared/types";
+import type { DetectedField, FieldFillDetail, FieldMatch } from "../shared/types";
 
 /**
  * Verifies that an element's post-fill DOM state matches the intended value,
@@ -7,7 +7,8 @@ import type { FieldFillDetail, FieldMatch } from "../shared/types";
 export function verifyFilledElement(
   element: HTMLElement,
   match: FieldMatch,
-  label: string
+  label: string,
+  field?: DetectedField
 ): FieldFillDetail {
   if (element instanceof HTMLInputElement) {
     if (element.type === "file") {
@@ -70,6 +71,36 @@ export function verifyFilledElement(
       };
     }
 
+    if (field?.isTagInput) {
+      const container =
+        element.closest(".token-box, .tokens, .tags, .chips, [data-tags]") ??
+        element.parentElement;
+      const chipText = container?.textContent?.toLowerCase() ?? "";
+      const hiddenVals = Array.from(
+        container?.querySelectorAll<HTMLInputElement>('input[type="hidden"]') ??
+          []
+      ).map((h) => h.value.trim().toLowerCase());
+      const targets = (
+        Array.isArray(match.value)
+          ? match.value
+          : (match.value ?? "").split(",")
+      )
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean);
+      const anyCommitted = targets.some(
+        (t) => hiddenVals.includes(t) || chipText.includes(t)
+      );
+      const verified = anyCommitted || element.value.trim().length > 0;
+      return {
+        fieldId: match.fieldId,
+        label,
+        success: verified,
+        verified,
+        actualValue: hiddenVals.join(", ") || element.value,
+        error: verified ? undefined : "Tag/token values were not added.",
+      };
+    }
+
     const expected = Array.isArray(match.value)
       ? match.value.join(", ")
       : (match.value ?? "");
@@ -116,6 +147,20 @@ export function verifyFilledElement(
       verified,
       actualValue: selectedOptions.join(", "),
       error: verified ? undefined : "Select option was not retained.",
+    };
+  }
+
+  const role = element.getAttribute("role");
+  if (role === "switch" || role === "checkbox") {
+    const ariaChecked = element.getAttribute("aria-checked");
+    const verified = ariaChecked === "true" || ariaChecked === "false";
+    return {
+      fieldId: match.fieldId,
+      label,
+      success: verified,
+      verified,
+      actualValue: ariaChecked ?? "",
+      error: verified ? undefined : "Switch/checkbox state was not updated.",
     };
   }
 

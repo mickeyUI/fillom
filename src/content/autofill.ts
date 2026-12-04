@@ -69,12 +69,12 @@ export async function autofillFields(
         });
         continue;
       }
-      details.push(verifyFilledElement(element, match, label));
+      details.push(verifyFilledElement(element, match, label, field));
       continue;
     }
 
     let filled = false;
-    if (field?.inputType === "checkbox") {
+    if (field?.inputType === "checkbox" || field?.inputType === "switch") {
       filled = fillCheckboxElement(element, match.value ?? "");
     } else if (field?.inputType === "radio") {
       filled = fillRadioElement(element, match.value ?? "");
@@ -83,7 +83,7 @@ export async function autofillFields(
     } else if (field?.inputType === "custom-select") {
       filled = await fillCustomSelectElement(element, match.value ?? "");
     } else if (field?.isTagInput) {
-      filled = fillTagElement(element, match.value ?? "");
+      filled = await fillTagElement(element, match.value ?? "");
     } else if (field?.isAutocomplete) {
       filled = await fillAutocompleteElement(element, match.value ?? "");
     } else {
@@ -101,7 +101,7 @@ export async function autofillFields(
       continue;
     }
 
-    details.push(verifyFilledElement(element, match, label));
+    details.push(verifyFilledElement(element, match, label, field));
   }
 
   const success = details.filter((d) => d.success && d.verified).length;

@@ -279,6 +279,7 @@ export function App(): React.ReactElement {
             onAnalyse={handleAnalyseAndAutofill}
             onClear={handleClearSession}
             onUpdateMatch={handleUpdateMatch}
+            onProfileUpdated={setLoadedProfile}
             onNavigateProfile={() => setActiveScreen("profile")}
           />
         )}

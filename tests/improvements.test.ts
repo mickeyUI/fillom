@@ -9,6 +9,8 @@ import {
   reviewSessionService,
   SESSION_TTL_MS,
 } from "../src/popup/review-session.service";
+import { saveFieldValueToProfile } from "../src/profile/save-field-to-profile";
+import { profileService } from "../src/profile/profile.service";
 import type { DetectedField, UserProfile } from "../src/shared/types";
 
 describe("Improvements 1–5: Learned Mappings, Custom Select, Highlighting & Session", () => {
@@ -199,5 +201,57 @@ describe("Improvements 1–5: Learned Mappings, Custom Select, Highlighting & Se
       })
     );
     expect(await reviewSessionService.load()).toBeNull();
+  });
+
+  it("saves manually entered profile and custom fields so next run auto-matches them", async () => {
+    await profileService.deleteAllLocalData();
+    const githubField: DetectedField = {
+      id: "f_gh",
+      tagName: "input",
+      inputType: "url",
+      label: "GitHub URL",
+      required: false,
+    };
+    const customField: DetectedField = {
+      id: "f_custom",
+      tagName: "input",
+      inputType: "text",
+      label: "T-Shirt Size",
+      required: false,
+    };
+
+    const [ghCls, customCls] = classifyFieldsDeterministic([
+      githubField,
+      customField,
+    ]);
+
+    await saveFieldValueToProfile(
+      githubField,
+      ghCls,
+      "https://github.com/ada",
+      "https://site-a.example.com"
+    );
+    await saveFieldValueToProfile(
+      customField,
+      customCls,
+      "Medium",
+      "https://site-a.example.com"
+    );
+
+    const updatedProfile = await profileService.getProfile();
+    const learnedOnSiteB = await learnedMappingsRepository.getMappingsForUrl(
+      "https://site-b.example.com"
+    );
+    const nextMatches = matchAllFields(
+      [githubField, customField],
+      [ghCls, customCls],
+      updatedProfile,
+      learnedOnSiteB
+    );
+
+    expect(nextMatches[0].value).toBe("https://github.com/ada");
+    expect(nextMatches[0].status).toBe("matched");
+    expect(nextMatches[1].value).toBe("Medium");
+    expect(nextMatches[1].status).toBe("matched");
   });
 });

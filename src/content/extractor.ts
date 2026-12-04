@@ -54,6 +54,21 @@ function queryAllWithShadow(
 }
 
 /**
+ * Extracts visible label text from a <label> element while excluding any nested
+ * form controls (such as <select> options, <input>, <textarea>, or <datalist>).
+ */
+function extractCleanLabelText(labelEl: Element): string {
+  const strongText = labelEl.querySelector("strong")?.textContent?.trim();
+  if (strongText) return strongText;
+
+  const clone = labelEl.cloneNode(true) as HTMLElement;
+  clone
+    .querySelectorAll("select, input, textarea, button, datalist, small")
+    .forEach((node) => node.remove());
+  return clone.textContent?.replace(/\s+/g, " ").trim() ?? "";
+}
+
+/**
  * Resolves the human-readable label for a form control using associated <label>,
  * ARIA attributes, fieldset legends, or nearby text.
  */
@@ -75,18 +90,16 @@ function resolveLabel(el: HTMLElement): string {
   if (id) {
     const root = el.getRootNode() as Document | ShadowRoot;
     const labelEl = root.querySelector(`label[for="${CSS.escape(id)}"]`);
-    const labelText = labelEl?.textContent?.trim();
-    if (labelText) return labelText;
+    if (labelEl) {
+      const labelText = extractCleanLabelText(labelEl);
+      if (labelText) return labelText;
+    }
   }
 
   const wrappingLabel = el.closest("label");
   if (wrappingLabel) {
-    const cloneText = Array.from(wrappingLabel.childNodes)
-      .filter((n) => n.nodeType === Node.TEXT_NODE || n.nodeName === "SPAN")
-      .map((n) => n.textContent?.trim() ?? "")
-      .filter(Boolean)
-      .join(" ");
-    if (cloneText) return cloneText;
+    const labelText = extractCleanLabelText(wrappingLabel);
+    if (labelText) return labelText;
   }
 
   const prev = el.previousElementSibling;
@@ -97,6 +110,12 @@ function resolveLabel(el: HTMLElement): string {
     const prevText = prev.textContent?.trim();
     if (prevText && prevText.length < 160) return prevText;
   }
+
+  const tokenBoxLabel = el
+    .closest(".token-box, .tokens, .tags, [data-tags]")
+    ?.querySelector(".token-label, label")
+    ?.textContent?.trim();
+  if (tokenBoxLabel && tokenBoxLabel.length < 160) return tokenBoxLabel;
 
   const container = el.closest("div, li, td, section, fieldset");
   if (container) {
@@ -114,23 +133,37 @@ function resolveLabel(el: HTMLElement): string {
 }
 
 /**
- * Extracts nearby form/fieldset heading context for better classification.
+ * Extracts nearby form/fieldset/section/radiogroup heading context for better classification.
  */
 function resolveContext(el: HTMLElement): string | undefined {
   const parts: string[] = [];
+  const radioGroupLabel = el
+    .closest('[role="radiogroup"]')
+    ?.getAttribute("aria-label")
+    ?.trim();
+  if (radioGroupLabel) parts.push(radioGroupLabel);
+
+  const sectionHeading = el
+    .closest("section")
+    ?.querySelector("h2, h3, h4")
+    ?.textContent?.trim();
+  if (sectionHeading && !parts.includes(sectionHeading)) {
+    parts.push(sectionHeading);
+  }
+
   const fieldset = el.closest("fieldset");
   const legend = fieldset?.querySelector("legend")?.textContent?.trim();
-  if (legend) parts.push(legend);
+  if (legend && !parts.includes(legend)) parts.push(legend);
 
   const form = el.closest("form");
   const heading = form?.querySelector("h1, h2, h3")?.textContent?.trim();
-  if (heading && heading !== legend) parts.push(heading);
+  if (heading && !parts.includes(heading)) parts.push(heading);
 
   return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
 /**
- * Detects whether an input behaves as a tag-based or comma-separated input.
+ * Detects whether an input behaves as a tag/token-based, autocomplete, or comma-separated input.
  */
 function detectInputHints(el: HTMLElement, label: string): {
   isTagInput: boolean;
@@ -139,14 +172,20 @@ function detectInputHints(el: HTMLElement, label: string): {
 } {
   const placeholder = (el.getAttribute("placeholder") ?? "").toLowerCase();
   const className = (el.className?.toString() ?? "").toLowerCase();
+  const id = (el.getAttribute("id") ?? "").toLowerCase();
+  const name = (el.getAttribute("name") ?? "").toLowerCase();
   const role = (el.getAttribute("role") ?? "").toLowerCase();
   const ariaAuto = el.getAttribute("aria-autocomplete");
-  const combined = `${label.toLowerCase()} ${placeholder} ${className}`;
+  const combined = `${label.toLowerCase()} ${placeholder} ${className} ${id} ${name}`;
 
   const isTagInput =
     combined.includes("tag") ||
+    combined.includes("token") ||
+    combined.includes("chip") ||
     combined.includes("press enter") ||
-    el.hasAttribute("data-tags");
+    el.hasAttribute("data-tags") ||
+    el.closest(".token-box, .tokens, .tags, .tag-input, .chips, [data-tags]") !==
+      null;
 
   const isCommaSeparated =
     combined.includes("comma-separated") ||
@@ -178,6 +217,8 @@ export function extractFormFields(
     '[contenteditable="true"]',
     '[role="textbox"]',
     '[role="combobox"]',
+    '[role="switch"]',
+    '[role="checkbox"]',
     '[aria-haspopup="listbox"]',
   ].join(",");
 
@@ -208,6 +249,15 @@ export function extractFormFields(
         );
 
         const options = groupRadios.map((r) => resolveLabel(r));
+        const radioGroupLabel =
+          input
+            .closest('[role="radiogroup"]')
+            ?.getAttribute("aria-label")
+            ?.trim() ||
+          input
+            .closest("section, fieldset")
+            ?.querySelector("h2, h3, h4, legend")
+            ?.textContent?.trim();
         const fieldId = `field_${counter++}`;
         elementRegistry.set(fieldId, input);
 
@@ -216,6 +266,7 @@ export function extractFormFields(
           tagName: "input",
           inputType: "radio",
           label:
+            radioGroupLabel ||
             resolveContext(input) ||
             input.name ||
             options[0] ||
@@ -230,6 +281,21 @@ export function extractFormFields(
 
       const label = resolveLabel(input);
       const hints = detectInputHints(input, label);
+      const listId = input.getAttribute("list");
+      let datalistOptions: string[] | undefined;
+      if (listId) {
+        const rootNode = input.getRootNode() as Document | ShadowRoot;
+        const datalist =
+          "getElementById" in rootNode
+            ? rootNode.getElementById(listId)
+            : document.getElementById(listId);
+        if (datalist) {
+          const parsed = Array.from(datalist.querySelectorAll("option"))
+            .map((o) => o.value.trim() || o.textContent?.trim() || "")
+            .filter(Boolean);
+          if (parsed.length > 0) datalistOptions = parsed;
+        }
+      }
       const fieldId = `field_${counter++}`;
       elementRegistry.set(fieldId, input);
 
@@ -241,6 +307,7 @@ export function extractFormFields(
         placeholder: input.placeholder || undefined,
         name: input.name || undefined,
         required: input.required || input.getAttribute("aria-required") === "true",
+        options: datalistOptions,
         context: resolveContext(input),
         maxLength: input.maxLength > 0 ? input.maxLength : undefined,
         ...hints,
@@ -302,7 +369,11 @@ export function extractFormFields(
     const role = el.getAttribute("role");
     const hasListbox = el.getAttribute("aria-haspopup") === "listbox";
     const resolvedType =
-      role === "combobox" || hasListbox ? "custom-select" : role || "custom";
+      role === "combobox" || hasListbox
+        ? "custom-select"
+        : role === "switch" || role === "checkbox"
+          ? role
+          : role || "custom";
 
     fields.push({
       id: fieldId,

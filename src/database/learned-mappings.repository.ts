@@ -22,41 +22,60 @@ export function extractHostname(url: string): string {
   }
 }
 
+const GLOBAL_HOST = "global.fillom";
+
 /**
- * Repository for storing and retrieving per-domain learned field mappings.
+ * Repository for storing and retrieving per-domain (and global) learned field mappings.
  */
 export const learnedMappingsRepository = {
   /**
-   * Saves or updates a learned mapping for a given hostname and field label.
+   * Saves or updates a learned mapping for a given hostname (and optionally globally)
+   * and field label.
    */
   async saveMapping(
     url: string,
     label: string,
-    value: string | string[]
+    value: string | string[],
+    alsoGlobal = false
   ): Promise<void> {
     const hostname = extractHostname(url);
     const normalizedLabel = normalizeFieldLabel(label);
     if (!normalizedLabel) return;
-    const id = `${hostname}::${normalizedLabel}`;
+    const now = new Date().toISOString();
+
     await db.learnedMappings.put({
-      id,
+      id: `${hostname}::${normalizedLabel}`,
       hostname,
       normalizedLabel,
       value,
-      updatedAt: new Date().toISOString(),
+      updatedAt: now,
     });
+
+    if (alsoGlobal && hostname !== GLOBAL_HOST) {
+      await db.learnedMappings.put({
+        id: `${GLOBAL_HOST}::${normalizedLabel}`,
+        hostname: GLOBAL_HOST,
+        normalizedLabel,
+        value,
+        updatedAt: now,
+      });
+    }
   },
 
   /**
-   * Retrieves all learned mappings for a page's hostname keyed by normalizedLabel.
+   * Retrieves learned mappings for a page's hostname merged with global profile-saved
+   * mappings (domain-specific entries take precedence).
    */
   async getMappingsForUrl(url: string): Promise<Map<string, LearnedMappingRow>> {
     const hostname = extractHostname(url);
-    const rows = await db.learnedMappings
-      .where("hostname")
-      .equals(hostname)
-      .toArray();
-    return new Map(rows.map((r) => [r.normalizedLabel, r]));
+    const [globalRows, domainRows] = await Promise.all([
+      db.learnedMappings.where("hostname").equals(GLOBAL_HOST).toArray(),
+      db.learnedMappings.where("hostname").equals(hostname).toArray(),
+    ]);
+    const map = new Map<string, LearnedMappingRow>();
+    for (const r of globalRows) map.set(r.normalizedLabel, r);
+    for (const r of domainRows) map.set(r.normalizedLabel, r);
+    return map;
   },
 
   /**

@@ -1,19 +1,42 @@
 import { dispatchChangeEvents } from "./events";
 
 /**
- * Checks or unchecks a checkbox input, or matches multiple checkboxes sharing the same name.
+ * Parses a boolean-like string or array into true/false.
+ */
+function parseBooleanTarget(targetValues: string[]): boolean {
+  return (
+    targetValues.includes("true") ||
+    targetValues.includes("yes") ||
+    targetValues.includes("1") ||
+    targetValues.includes("checked") ||
+    targetValues.includes("on")
+  );
+}
+
+/**
+ * Checks or unchecks a checkbox input, ARIA switch/checkbox, or named checkbox group.
  */
 export function fillCheckboxElement(
   element: HTMLElement,
   value: string | string[]
 ): boolean {
-  if (!(element instanceof HTMLInputElement) || element.type !== "checkbox") {
-    return false;
-  }
-
   const targetValues = (Array.isArray(value) ? value : [value]).map((v) =>
     v.trim().toLowerCase()
   );
+
+  const role = element.getAttribute("role");
+  if (role === "switch" || role === "checkbox") {
+    const desired = parseBooleanTarget(targetValues);
+    const current = element.getAttribute("aria-checked") === "true";
+    if (current !== desired) {
+      element.click();
+    }
+    return true;
+  }
+
+  if (!(element instanceof HTMLInputElement) || element.type !== "checkbox") {
+    return false;
+  }
 
   // If part of a named checkbox group, match each sibling checkbox against targetValues
   if (element.name) {
