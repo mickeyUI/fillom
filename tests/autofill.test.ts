@@ -479,4 +479,84 @@ describe("Phase 7 & 8: Autofill Handlers, File Upload & Verification", () => {
     expect(withLearned[0].value).toBe("Bachelor's degree");
     expect(withLearned[0].approved).toBe(true);
   });
+
+  it("formats education/experience dates and blocks prose from date, month, time, and number fields", async () => {
+    document.body.innerHTML = `
+      <form>
+        <label for="grad_month">Graduation month</label>
+        <input id="grad_month" type="month" />
+
+        <label for="grad_year">Graduation year</label>
+        <input id="grad_year" type="number" />
+
+        <label for="emp_start">Start date</label>
+        <input id="emp_start" type="date" />
+
+        <label for="emp_end">End date</label>
+        <input id="emp_end" type="date" />
+
+        <label for="interview_time">Preferred interview time</label>
+        <input id="interview_time" type="time" />
+      </form>
+    `;
+
+    const fields = extractFormFields(document);
+    const cls = fields.map((f) => {
+      if (f.label.includes("Graduation")) {
+        return { fieldId: f.id, category: "education" as const, expectedFormat: "text", confidence: 0.9 };
+      }
+      if (f.label.includes("Start") || f.label.includes("End")) {
+        return { fieldId: f.id, category: "experience" as const, expectedFormat: "text", confidence: 0.9 };
+      }
+      return { fieldId: f.id, category: "unknown" as const, expectedFormat: "text", confidence: 0.25 };
+    });
+
+    const profile: UserProfile = {
+      id: "default",
+      personal: { fullName: "Ada", email: "a@b.com", phone: "123", country: "Kenya" },
+      education: [
+        {
+          id: "ed1",
+          institution: "SOS School",
+          degree: "High School",
+          field: "",
+          endDate: "June 2021",
+        },
+      ],
+      skills: [],
+      experience: [
+        {
+          id: "ex1",
+          organization: "Stats Co",
+          position: "Volunteer",
+          description: "Survey work",
+          startDate: "2022-03-10",
+          endDate: "Present",
+        },
+      ],
+      projects: [],
+      certifications: [],
+      documents: [],
+    };
+
+    const matches = matchAllFields(fields, cls, profile);
+    const byLabel = (sub: string) => {
+      const f = fields.find((x) => x.label.toLowerCase().includes(sub.toLowerCase()))!;
+      return matches.find((m) => m.fieldId === f.id)!;
+    };
+
+    expect(byLabel("Graduation month").value).toBe("2021-06");
+    expect(byLabel("Graduation year").value).toBe("2021");
+    expect(byLabel("Start date").value).toBe("2022-03-10");
+    // "Present" cannot go into <input type="date">, so End date must stay missing/unapproved
+    expect(byLabel("End date").value).toBeNull();
+    expect(byLabel("End date").approved).toBe(false);
+    expect(byLabel("Preferred interview time").value).toBeNull();
+
+    const result = await autofillFields(matches, fields, {});
+    expect(result.failed).toBe(0);
+    expect((document.getElementById("grad_month") as HTMLInputElement).value).toBe("2021-06");
+    expect((document.getElementById("grad_year") as HTMLInputElement).value).toBe("2021");
+    expect((document.getElementById("emp_start") as HTMLInputElement).value).toBe("2022-03-10");
+  });
 });

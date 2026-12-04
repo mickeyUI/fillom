@@ -79,6 +79,34 @@ export const learnedMappingsRepository = {
   },
 
   /**
+   * Lists all saved learned mappings ordered most-recently-updated first.
+   */
+  async getAll(): Promise<LearnedMappingRow[]> {
+    const rows = await db.learnedMappings.toArray();
+    return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  },
+
+  /**
+   * Updates the stored value of an existing learned mapping by ID.
+   */
+  async updateMappingValue(
+    id: string,
+    value: string | string[]
+  ): Promise<void> {
+    await db.learnedMappings.update(id, {
+      value,
+      updatedAt: new Date().toISOString(),
+    });
+  },
+
+  /**
+   * Deletes a single learned mapping by ID.
+   */
+  async removeMapping(id: string): Promise<void> {
+    await db.learnedMappings.delete(id);
+  },
+
+  /**
    * Clears all learned mappings from IndexedDB.
    */
   async clearAll(): Promise<void> {

@@ -9,6 +9,11 @@ const NON_TEXT_INPUT_TYPES = new Set([
   "select-multiple",
   "switch",
   "checkbox",
+  "date",
+  "month",
+  "time",
+  "datetime-local",
+  "number",
 ]);
 
 /**

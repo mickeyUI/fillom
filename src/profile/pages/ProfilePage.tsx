@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { Plus, Trash2, Save, Edit3, Check, X } from "lucide-react";
 import { profileService } from "../profile.service";
+import { learnedMappingsRepository } from "../../database/learned-mappings.repository";
+import type { LearnedMappingRow } from "../../database/db";
 import { CVImportPanel } from "../components/CVImportModal";
 import { DocumentsPage } from "../../popup/pages/DocumentsPage";
 import type {
@@ -22,7 +24,8 @@ type ProfileSection =
   | "experience"
   | "projects"
   | "certifications"
-  | "documents";
+  | "documents"
+  | "saved";
 
 const SKILL_CATEGORIES: SkillCategory[] = [
   "programming",
@@ -59,14 +62,21 @@ export function ProfilePage(): React.ReactElement {
   const [newSkillName, setNewSkillName] = useState("");
   const [newSkillCategory, setNewSkillCategory] =
     useState<SkillCategory>("programming");
+  const [savedMappings, setSavedMappings] = useState<LearnedMappingRow[]>([]);
+  const [editingMappingId, setEditingMappingId] = useState<string | null>(null);
+  const [editingMappingValue, setEditingMappingValue] = useState("");
 
   /**
-   * Loads the active user profile from IndexedDB into component state.
+   * Loads the active user profile and saved field mappings from IndexedDB.
    */
   async function loadProfile(): Promise<void> {
-    const loaded = await profileService.getProfile();
+    const [loaded, mappings] = await Promise.all([
+      profileService.getProfile(),
+      learnedMappingsRepository.getAll().catch(() => [] as LearnedMappingRow[]),
+    ]);
     setProfile(loaded);
     setPersonalForm(loaded.personal);
+    setSavedMappings(mappings);
   }
 
   useEffect(() => {
@@ -197,6 +207,7 @@ export function ProfilePage(): React.ReactElement {
             ["projects", `Proj (${profile.projects.length})`],
             ["certifications", `Certs (${profile.certifications.length})`],
             ["documents", `Docs (${profile.documents.length})`],
+            ["saved", `Saved (${savedMappings.length})`],
           ] as [ProfileSection, string][]
         ).map(([key, label]) => (
           <button
@@ -824,6 +835,130 @@ export function ProfilePage(): React.ReactElement {
       )}
 
       {activeSection === "documents" && <DocumentsPage />}
+
+      {activeSection === "saved" && (
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <p className="text-[11px] text-slate-500">
+              Values saved from forms via &ldquo;Save to Profile&rdquo; or manual fills.
+            </p>
+            {savedMappings.length > 0 && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await learnedMappingsRepository.clearAll();
+                  await loadProfile();
+                  flashStatus("Cleared all saved field values.");
+                }}
+                className="text-[11px] text-rose-600 hover:underline shrink-0"
+              >
+                Clear all
+              </button>
+            )}
+          </div>
+
+          {savedMappings.length === 0 ? (
+            <div className="text-xs text-slate-500 border border-dashed border-slate-200 rounded-md p-4 text-center">
+              No saved field values yet. Use &ldquo;Save to Profile&rdquo; on the Analyse tab to store answers for future forms.
+            </div>
+          ) : (
+            savedMappings.map((row) => {
+              const displayVal = Array.isArray(row.value)
+                ? row.value.join(", ")
+                : row.value;
+              const isEditing = editingMappingId === row.id;
+              return (
+                <div
+                  key={row.id}
+                  className="border border-slate-200 rounded-md p-2.5 space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-800 capitalize break-words">
+                        {row.normalizedLabel}
+                      </div>
+                      <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-slate-100 text-[10px] text-slate-600">
+                        {row.hostname === "global.fillom" ? "Global" : row.hostname}
+                      </span>
+                    </div>
+                    <div className="flex gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingMappingId(row.id);
+                          setEditingMappingValue(displayVal);
+                        }}
+                        className="p-1 text-slate-400 hover:text-indigo-600"
+                        title="Edit"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await learnedMappingsRepository.removeMapping(row.id);
+                          await loadProfile();
+                          flashStatus("Saved value deleted.");
+                        }}
+                        className="p-1 text-slate-400 hover:text-rose-600"
+                        title="Delete"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {isEditing ? (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const nextVal = Array.isArray(row.value)
+                          ? editingMappingValue
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter(Boolean)
+                          : editingMappingValue.trim();
+                        await learnedMappingsRepository.updateMappingValue(
+                          row.id,
+                          nextVal
+                        );
+                        setEditingMappingId(null);
+                        await loadProfile();
+                        flashStatus("Saved value updated.");
+                      }}
+                      className="flex gap-1.5"
+                    >
+                      <input
+                        type="text"
+                        value={editingMappingValue}
+                        onChange={(e) => setEditingMappingValue(e.target.value)}
+                        className="flex-1 rounded border border-slate-300 px-2 py-1 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="px-2 py-1 text-xs bg-indigo-600 text-white rounded hover:bg-indigo-700"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingMappingId(null)}
+                        className="px-2 py-1 text-xs text-slate-600 hover:bg-slate-200 rounded"
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="text-xs text-slate-600 break-words">
+                      {displayVal}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
     </div>
   );
 }

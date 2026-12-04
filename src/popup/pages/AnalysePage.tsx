@@ -625,7 +625,17 @@ export function AnalysePage({
                     </div>
                   ) : (
                     <input
-                      type={field.inputType === "number" ? "number" : "text"}
+                      type={
+                        [
+                          "number",
+                          "date",
+                          "month",
+                          "time",
+                          "datetime-local",
+                        ].includes(field.inputType)
+                          ? field.inputType
+                          : "text"
+                      }
                       value={displayValue}
                       placeholder={
                         cls?.category === "consent"
@@ -652,7 +662,10 @@ export function AnalysePage({
 
                   {cls?.category === "education" &&
                     profile &&
-                    profile.education.length > 1 && (
+                    profile.education.length > 1 &&
+                    !["date", "month", "time", "datetime-local", "number"].includes(
+                      field.inputType
+                    ) && (
                       <select
                         onChange={(e) => {
                           const edu = profile.education.find(
@@ -678,7 +691,10 @@ export function AnalysePage({
 
                   {cls?.category === "experience" &&
                     profile &&
-                    profile.experience.length > 1 && (
+                    profile.experience.length > 1 &&
+                    !["date", "month", "time", "datetime-local", "number"].includes(
+                      field.inputType
+                    ) && (
                       <select
                         onChange={(e) => {
                           const exp = profile.experience.find(

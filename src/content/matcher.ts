@@ -6,6 +6,115 @@ import type {
   UserProfile,
 } from "../shared/types";
 
+const MONTH_NAMES: Record<string, string> = {
+  jan: "01",
+  january: "01",
+  feb: "02",
+  february: "02",
+  mar: "03",
+  march: "03",
+  apr: "04",
+  april: "04",
+  may: "05",
+  jun: "06",
+  june: "06",
+  jul: "07",
+  july: "07",
+  aug: "08",
+  august: "08",
+  sep: "09",
+  sept: "09",
+  september: "09",
+  oct: "10",
+  october: "10",
+  nov: "11",
+  november: "11",
+  dec: "12",
+  december: "12",
+};
+
+/**
+ * Formats a raw date string (ISO date, year-month, month-name+year, or bare year)
+ * to match a target HTML input type ("date", "month", or "number" year).
+ */
+function formatDateForInputType(
+  raw: string | undefined,
+  inputType: string
+): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed || /^(present|current|now|ongoing)$/i.test(trimmed)) {
+    return null;
+  }
+
+  let year: string | undefined;
+  let month: string | undefined;
+  let day: string | undefined;
+
+  const isoFull = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  const isoYearMonth = trimmed.match(/^(\d{4})-(\d{1,2})$/);
+  const bareYear = trimmed.match(/^((?:19|20)\d{2})$/);
+  const monthNameYear = trimmed.match(
+    /^([a-zA-Z]+)\s*,?\s*((?:19|20)\d{2})$/
+  );
+
+  if (isoFull) {
+    year = isoFull[1];
+    month = isoFull[2].padStart(2, "0");
+    day = isoFull[3].padStart(2, "0");
+  } else if (isoYearMonth) {
+    year = isoYearMonth[1];
+    month = isoYearMonth[2].padStart(2, "0");
+  } else if (bareYear) {
+    year = bareYear[1];
+  } else if (monthNameYear) {
+    const mapped = MONTH_NAMES[monthNameYear[1].toLowerCase()];
+    if (mapped) {
+      year = monthNameYear[2];
+      month = mapped;
+    }
+  } else {
+    const parsed = Date.parse(trimmed);
+    if (!Number.isNaN(parsed)) {
+      const dt = new Date(parsed);
+      year = String(dt.getUTCFullYear());
+      month = String(dt.getUTCMonth() + 1).padStart(2, "0");
+      day = String(dt.getUTCDate()).padStart(2, "0");
+    }
+  }
+
+  if (!year) return null;
+
+  if (inputType === "number") return year;
+  if (inputType === "month") return month ? `${year}-${month}` : null;
+  if (inputType === "date") {
+    return month && day ? `${year}-${month}-${day}` : null;
+  }
+  return trimmed;
+}
+
+/**
+ * Checks whether a candidate string satisfies strict browser constraints for
+ * temporal and numeric input types.
+ */
+function isCompatibleWithInputType(value: string, inputType: string): boolean {
+  const v = value.trim();
+  if (!v) return false;
+  switch (inputType) {
+    case "date":
+      return /^\d{4}-\d{2}-\d{2}$/.test(v);
+    case "month":
+      return /^\d{4}-\d{2}$/.test(v);
+    case "time":
+      return /^\d{2}:\d{2}(:\d{2})?$/.test(v);
+    case "datetime-local":
+      return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v);
+    case "number":
+      return !Number.isNaN(Number(v));
+    default:
+      return true;
+  }
+}
+
 /**
  * Computes total years of work experience from profile experience entries
  * that have parseable startDate/endDate values. Returns null if none can be computed.
@@ -271,7 +380,13 @@ export function matchFieldToProfile(
     }
 
     case "date_of_birth": {
-      const val = profile.personal.dateOfBirth?.trim() ?? "";
+      const raw = profile.personal.dateOfBirth?.trim() ?? "";
+      const val =
+        field.inputType === "date" ||
+        field.inputType === "month" ||
+        field.inputType === "number"
+          ? (formatDateForInputType(raw, field.inputType) ?? "")
+          : raw;
       return {
         fieldId: field.id,
         value: val || null,
@@ -347,7 +462,18 @@ export function matchFieldToProfile(
         };
       }
       let val = "";
-      if (/university|college|school|institution/.test(labelLower)) {
+      if (/start\s*date|from\s*date|\bstart\b/i.test(labelLower)) {
+        val = formatDateForInputType(primary.startDate, field.inputType) ?? "";
+      } else if (
+        /graduation|end\s*date|to\s*date|\bend\b|\bmonth\b|\byear\b/i.test(
+          labelLower
+        ) ||
+        field.inputType === "date" ||
+        field.inputType === "month" ||
+        field.inputType === "number"
+      ) {
+        val = formatDateForInputType(primary.endDate, field.inputType) ?? "";
+      } else if (/university|college|school|institution/.test(labelLower)) {
         val = primary.institution;
       } else if (/degree/.test(labelLower)) {
         val = matchDegreeToOptions(primary.degree, field.options);
@@ -355,8 +481,13 @@ export function matchFieldToProfile(
         val = primary.field;
       } else if (/gpa/.test(labelLower)) {
         val = primary.gpa ?? "";
-      } else {
-        val = `${primary.degree} in ${primary.field}, ${primary.institution}`.trim();
+      } else if (
+        field.inputType !== "time" &&
+        field.inputType !== "datetime-local"
+      ) {
+        val = primary.field
+          ? `${primary.degree} in ${primary.field}, ${primary.institution}`.trim()
+          : `${primary.degree}, ${primary.institution}`.trim();
       }
       return {
         fieldId: field.id,
@@ -398,11 +529,23 @@ export function matchFieldToProfile(
         };
       }
       let val = "";
-      if (/company|employer|organization/.test(labelLower)) {
+      if (/start\s*date|from\s*date|\bstart\b/i.test(labelLower)) {
+        val = formatDateForInputType(primary.startDate, field.inputType) ?? "";
+      } else if (/end\s*date|to\s*date|\bend\b/i.test(labelLower)) {
+        val = formatDateForInputType(primary.endDate, field.inputType) ?? "";
+      } else if (/company|employer|organization/.test(labelLower)) {
         val = primary.organization;
       } else if (/title|position|role/.test(labelLower)) {
         val = primary.position;
-      } else {
+      } else if (
+        ![
+          "date",
+          "month",
+          "time",
+          "datetime-local",
+          "number",
+        ].includes(field.inputType)
+      ) {
         val = `${primary.position} at ${primary.organization}: ${primary.description}`;
       }
       return {
@@ -539,6 +682,20 @@ export function matchAllFields(
     }
 
     if (
+      typeof baseMatch.value === "string" &&
+      !isCompatibleWithInputType(baseMatch.value, field.inputType)
+    ) {
+      baseMatch = {
+        fieldId: field.id,
+        value: null,
+        source: "Needs format",
+        confidence: baseMatch.confidence,
+        status: "needs_review",
+        approved: false,
+      };
+    }
+
+    if (
       cls.category !== "consent" &&
       cls.category !== "document_upload" &&
       learnedMappings &&
@@ -550,8 +707,10 @@ export function matchAllFields(
           ? learned.value
           : [learned.value];
         const learnedFits =
-          !isFixedChoice ||
-          learnedCandidates.some((c) => matchesOptionList(c, field.options!));
+          (!isFixedChoice ||
+            learnedCandidates.some((c) => matchesOptionList(c, field.options!))) &&
+          (typeof learned.value !== "string" ||
+            isCompatibleWithInputType(learned.value, field.inputType));
         if (learnedFits) {
           return {
             fieldId: field.id,
